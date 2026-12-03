@@ -23,6 +23,7 @@
 //  createComment({postId,parentId,body,postTitle,notify:[{uid,type}]})   type: "comment" | "reply"
 //  loadPhotos(imena) -> {ime: dataUrl|""}, setPhoto(dataUrl), removePhoto(ime)   (profilne slike)
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
+//  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 //  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
@@ -209,6 +210,9 @@ function checkGroupName(name) {
 }
 
 const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
+
+export const FRIENDS_MAX = 100;
+const sortFriends = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, "sr", { sensitivity: "base" }));
 
 function validateRegistration({ username, email, password }) {
   if (!USERNAME_RE.test(username || ""))
@@ -477,6 +481,41 @@ async function createFirebaseBackend(config) {
           snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
           await batch.commit();
         }
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Prijatelji: users/{uid}/friends/{ime malim slovima}. Lična lista, druga strana ne mora ništa da prihvati.
+    subscribeFriends(uid, cb) {
+      const q = query(collection(db, "users", uid, "friends"), orderBy("createdAt", "desc"), limit(FRIENDS_MAX));
+      return watch(q, (s) => sortFriends(s.docs.map(mapDoc)), cb, () => {});
+    },
+
+    async addFriend(username, current) {
+      const me = need();
+      const name = checkChatName(me, username);
+      if ((current || 0) >= FRIENDS_MAX) throw fail(`Možeš da imaš najviše ${FRIENDS_MAX} prijatelja.`);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "usernames", name.toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (!snap.exists()) throw fail(`Korisnik „${name}“ ne postoji.`);
+      try {
+        await setDoc(doc(db, "users", me.uid, "friends", name.toLowerCase()), { name, createdAt: serverTimestamp() });
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Prijatelj nije dodat. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+    },
+
+    async removeFriend(username) {
+      const me = need();
+      try {
+        await deleteDoc(doc(db, "users", me.uid, "friends", String(username).toLowerCase()));
       } catch (e) {
         throw friendlyError(e);
       }
@@ -1090,6 +1129,34 @@ function createDemoBackend() {
       const m = need();
       data.notifications = data.notifications || {};
       data.notifications[m.uid] = [];
+      save();
+    },
+
+    // Prijatelji (demo): data.friends = { uid: [{ id, name, createdAt }] }
+    subscribeFriends(uid, cb) {
+      return sub(() => sortFriends((data.friends || {})[uid] || []), cb);
+    },
+
+    async addFriend(username, current) {
+      const m = need();
+      const name = checkChatName(m, username);
+      if ((current || 0) >= FRIENDS_MAX) throw fail(`Možeš da imaš najviše ${FRIENDS_MAX} prijatelja.`);
+      const o = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
+      if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
+      data.friends = data.friends || {};
+      const list = (data.friends[m.uid] = data.friends[m.uid] || []);
+      const id = o.username.toLowerCase();
+      if (!list.some((f) => f.id === id)) {
+        list.push({ id, name: o.username, createdAt: Date.now() });
+        save();
+      }
+    },
+
+    async removeFriend(username) {
+      const m = need();
+      const id = String(username).toLowerCase();
+      data.friends = data.friends || {};
+      data.friends[m.uid] = (data.friends[m.uid] || []).filter((f) => f.id !== id);
       save();
     },
 

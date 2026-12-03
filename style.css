@@ -773,3 +773,16 @@ label.btn { cursor: pointer; }
 .c-send { display: flex; gap: 8px; align-items: flex-end; }
 .c-send textarea { flex: 1; resize: none; max-height: 120px; line-height: 1.4; }
 @media (max-width: 760px) { .c-msgs { height: 52vh; } }
+
+/* ---- prijatelji ---- */
+.f-slot:empty { display: none; }
+.f-hint { margin: 10px 0 6px; }
+.f-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.f-chip {
+  font: inherit; font-size: 0.85rem; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--line);
+}
+.f-chip:hover { border-color: var(--primary); }
+.f-chip:disabled { opacity: 0.55; cursor: default; }
+.f-chip.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+.c-add + .f-chips { margin-top: 8px; }

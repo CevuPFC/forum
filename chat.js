@@ -45,6 +45,15 @@ export function chatUnread(chats, user) {
 
 const chatTitle = (c, uid) => (c.type === "group" ? c.name : c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "Čet");
 
+// Dugmići sa imenima prijatelja (preskače imena iz skip). Klik obrađuje roditelj preko [data-friend].
+const friendChips = (friends, skip = [], picked = []) => {
+  const items = (friends || []).filter((f) => !skip.includes(f.id));
+  return items.length
+    ? `<div class="f-chips" role="group" aria-label="Prijatelji">${items.map((f) =>
+      `<button type="button" class="f-chip${picked.includes(f.id) ? " on" : ""}" data-friend="${esc(f.name)}">${esc(f.name)}</button>`).join("")}</div>`
+    : "";
+};
+
 let cleanups = [];
 export function unmountChat() {
   for (const f of cleanups.splice(0)) { try { f(); } catch { /* ignoriši */ } }
@@ -86,11 +95,13 @@ function list(box, ctx, user) {
       <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime" autocapitalize="off" spellcheck="false">
       <button type="submit" class="btn btn-primary">Pošalji poruku</button>
     </form>
+    <div class="f-slot" data-slot="dm"></div>
     <details class="c-newgroup">
       <summary>+ Nova grupa</summary>
       <form class="c-groupform" data-cform="group" autocomplete="off">
         <input name="name" type="text" placeholder="Naziv grupe" minlength="2" maxlength="30" required aria-label="Naziv grupe">
         <input name="usernames" type="text" placeholder="Članovi (korisnička imena razdvojena zarezom)" aria-label="Članovi grupe" autocapitalize="off" spellcheck="false">
+        <div class="f-slot" data-slot="group"></div>
         <button type="submit" class="btn btn-primary">Napravi grupu</button>
       </form>
     </details>
@@ -117,10 +128,40 @@ function list(box, ctx, user) {
   const run = async (fn) => {
     try { await fn(); } catch (e) { ctx.toast(e.message || "Nešto nije uspelo."); }
   };
+
+  // Prijatelji: u formi za poruku klik odmah otvara čet, u formi za grupu dodaje ili skida ime iz polja.
+  const namesIn = () => box.querySelector('input[name="usernames"]').value.split(/[\s,;]+/).filter(Boolean);
+  function drawFriends() {
+    const friends = ctx.friends ? ctx.friends() : [];
+    const dm = box.querySelector('[data-slot="dm"]');
+    const grp = box.querySelector('[data-slot="group"]');
+    const hint = friends.length ? `<p class="g-note f-hint">Tvoji prijatelji</p>` : "";
+    dm.innerHTML = hint + friendChips(friends);
+    grp.innerHTML = friendChips(friends, [], namesIn().map((n) => n.toLowerCase()));
+  }
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-friend]");
+    if (!b) return;
+    const name = b.dataset.friend;
+    if (b.closest('[data-slot="dm"]')) {
+      run(async () => { location.hash = `#/cet/${await ctx.backend.openDm(name)}`; });
+    } else {
+      const input = box.querySelector('input[name="usernames"]');
+      const cur = namesIn();
+      const i = cur.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+      if (i >= 0) cur.splice(i, 1); else cur.push(name);
+      input.value = cur.join(", ");
+      drawFriends();
+    }
+  });
+  box.querySelector('input[name="usernames"]').addEventListener("input", drawFriends);
+  if (ctx.onFriends) onCleanup(ctx.onFriends(drawFriends));
+  drawFriends();
+
   box.addEventListener("submit", (e) => {
     e.preventDefault();
     const f = e.target;
-    const btn = f.querySelector("button");
+    const btn = f.querySelector('button[type="submit"]');
     btn.disabled = true;
     run(async () => {
       if (f.dataset.cform === "dm") {
@@ -188,7 +229,8 @@ function conversation(box, ctx, user, cid) {
       </div>
       ${addOpen ? `<form class="g-invite c-add" data-cform="add" autocomplete="off">
         <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime novog člana" autocapitalize="off" spellcheck="false">
-        <button type="submit" class="btn btn-primary">Dodaj</button></form>` : ""}`;
+        <button type="submit" class="btn btn-primary">Dodaj</button></form>
+        ${friendChips(ctx.friends ? ctx.friends() : [], chat.memberNames.map((n) => n.toLowerCase()))}` : ""}`;
   }
 
   function msgHtml() {
@@ -290,6 +332,13 @@ function conversation(box, ctx, user, cid) {
   });
 
   box.addEventListener("click", (e) => {
+    const fr = e.target.closest("[data-friend]");
+    if (fr) {
+      // klik na prijatelja u formi "Dodaj člana" upisuje ime u polje
+      const i = head.querySelector('input[name="username"]');
+      if (i) { i.value = fr.dataset.friend; i.focus(); }
+      return;
+    }
     const t = e.target.closest("button[data-act]");
     if (!t) return;
     const act = t.dataset.act;
@@ -317,5 +366,6 @@ function conversation(box, ctx, user, cid) {
   });
 
   onCleanup(ctx.onChats(sync));
+  if (ctx.onFriends) onCleanup(ctx.onFriends(() => { if (addOpen) renderHead(); }));
   sync();
 }

@@ -105,6 +105,10 @@ Ovo je forum za maloletne učenike, pa razmisli o ovome pre otvaranja:
 
 Meni „Četovi“ (adresa `#/cet`): privatne poruke (upišeš korisničko ime) i grupe do 20 članova. Poruke se čuvaju 7 dana (`CHAT_DAYS` u `db.js`). Istekle poruke se ne prikazuju, a briše ih aplikacija čim neko od članova otvori čet (Firebase sam od sebe briše dokumente samo uz uključenu naplatu). Poruke vide samo članovi četa, a moderatori ih ne mogu čitati. Zato svaka poruka ima dugme „Prijavi“, koje u prijave šalje tekst te poruke. Za rad su potrebna najnovija pravila u `firestore.rules`.
 
+## Prijatelji
+
+Na profilu drugog korisnika (`#/u/<ime>`) dugme „Dodaj u prijatelje“ stavlja njegovo ime na tvoju listu (najviše 100, `FRIENDS_MAX` u `db.js`). Lista je lična: druga strana ne dobija ništa i ne mora da prihvati. Prijatelji se pojavljuju kao dugmići u Četovima (klik otvara privatnu poruku, u formi za grupu dodaje ime u polje, a u „Dodaj člana“ upisuje ime) i u Igrama (klik odmah šalje poziv za izabranu igru). Čuvaju se u `users/{uid}/friends`, a za to je potreban novi blok u `firestore.rules`.
+
 ## Instalacija kao aplikacija (PWA i APK)
 
 Sajt ima `manifest.json`, `sw.js` i ikonice u folderu `icons/`, pa može da se instalira kao aplikacija.

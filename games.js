@@ -109,8 +109,32 @@ function hubOnline(sec, ctx) {
       <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime protivnika" autocapitalize="off" spellcheck="false">
       <button type="submit" class="btn btn-primary">Pozovi</button>
     </form>
+    <div class="f-slot"></div>
     <div class="g-matches"></div>`;
   const list = sec.querySelector(".g-matches");
+
+  // Prijatelji: klik na ime odmah šalje poziv za izabranu igru.
+  const slot = sec.querySelector(".f-slot");
+  function drawFriends() {
+    const friends = ctx.friends ? ctx.friends() : [];
+    slot.innerHTML = friends.length
+      ? `<p class="g-note f-hint">Tvoji prijatelji (klikni na ime da ga pozoveš)</p>
+         <div class="f-chips" role="group" aria-label="Prijatelji">${friends.map((f) =>
+           `<button type="button" class="f-chip" data-friend="${escHtml(f.name)}">${escHtml(f.name)}</button>`).join("")}</div>`
+      : "";
+  }
+  slot.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-friend]");
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    run(async () => {
+      const id = await ctx.backend.inviteToGame({ game: sec.querySelector('select[name="game"]').value, username: b.dataset.friend });
+      ctx.toast("Poziv je poslat.");
+      location.hash = `#/igre/m/${id}`;
+    }).finally(() => { b.disabled = false; });
+  });
+  if (ctx.onFriends) onCleanup(ctx.onFriends(drawFriends));
+  drawFriends();
 
   function draw() {
     const me = user.uid;

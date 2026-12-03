@@ -36,6 +36,7 @@ const state = {
   notifs: [],
   matches: [],
   chats: [],
+  friends: [], // [{ id, name }] moji prijatelji, po abecedi
   staff: new Set(),
 };
 
@@ -50,6 +51,8 @@ const matchListeners = new Set();
 let unsubChats = null;
 let chatSeen = null; // zadnje poznato vreme poslednje poruke po četu (za obaveštenje o novoj poruci)
 const chatListeners = new Set();
+let unsubFriends = null;
+const friendListeners = new Set();
 let unsubStaff = null;
 let notifSeen = null; // ID-evi notifikacija koje su već stigle (da se za nove pokaže poruka)
 let routeSubs = [];
@@ -326,12 +329,19 @@ function syncUserSubs() {
   if (unsubChats) { unsubChats(); unsubChats = null; }
   state.chats = [];
   chatSeen = null;
+  if (unsubFriends) { unsubFriends(); unsubFriends = null; }
+  state.friends = [];
   const cr = $("#main .chat-root");
   if (cr) delete cr.dataset.mounted;
   // Prijava ili odjava menja šta igre smeju da prikažu: ponovo ih pokreni pri sledećem iscrtavanju.
   const gr = $("#main .games-root");
   if (gr) delete gr.dataset.mounted;
   if (state.user) {
+    unsubFriends = backend.subscribeFriends(state.user.uid, (list) => {
+      state.friends = list;
+      friendListeners.forEach((fn) => fn());
+      if (state.route.name === "user") renderData();
+    });
     unsubChats = backend.subscribeChats(state.user.uid, (list) => {
       const me = state.user && state.user.username;
       if (chatSeen) {
@@ -597,6 +607,8 @@ function gamesView() {
     user: () => state.user,
     matches: () => state.matches,
     onMatches: (fn) => { matchListeners.add(fn); return () => matchListeners.delete(fn); },
+    friends: () => state.friends,
+    onFriends: (fn) => { friendListeners.add(fn); return () => friendListeners.delete(fn); },
     toast,
     login: () => authDialog("login", "Prijavi se da igraš sa drugim korisnicima."),
   });
@@ -618,6 +630,8 @@ function chatView() {
     user: () => state.user,
     chats: () => state.chats,
     onChats: (fn) => { chatListeners.add(fn); return () => chatListeners.delete(fn); },
+    friends: () => state.friends,
+    onFriends: (fn) => { friendListeners.add(fn); return () => friendListeners.delete(fn); },
     refresh: () => { renderSidebar(); renderBottomNav(); },
     toast,
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
@@ -760,6 +774,15 @@ function feedView() {
   return head + sortBar() + body;
 }
 
+const isFriend = (name) => state.friends.some((f) => f.id === String(name).toLowerCase());
+
+function friendButtons(name) {
+  const msg = `<button class="btn" type="button" data-action="message-user" data-id="${esc(name)}">Pošalji poruku</button>`;
+  return isFriend(name)
+    ? `${msg}<button class="btn" type="button" data-action="remove-friend" data-id="${esc(name)}">Ukloni iz prijatelja</button>`
+    : `${msg}<button class="btn btn-primary" type="button" data-action="add-friend" data-id="${esc(name)}">Dodaj u prijatelje</button>`;
+}
+
 function userView() {
   const name = state.route.username;
   const list = sortPosts(state.posts.filter((p) => p.authorName.toLowerCase() === name.toLowerCase()));
@@ -787,6 +810,7 @@ function userView() {
       ${(mine || (state.user && state.user.isAdmin)) && photoOf(name)
         ? `<button class="btn" type="button" data-action="remove-photo" data-id="${esc(name)}">Ukloni sliku</button>` : ""}
       ${mine ? `<button class="btn" type="button" data-action="logout">Odjavi se</button>` : ""}
+      ${!mine && state.user ? friendButtons(name) : ""}
     </div>
   </section></div>${mine ? `<div class="form-error" id="photo-error" role="alert"></div>` : ""}`;
   const body = !state.postsLoaded
@@ -1528,6 +1552,24 @@ async function runAction(el) {
         photos[String(id).toLowerCase()] = "";
         toast("Slika uklonjena");
         render();
+      } catch (e) { toast(e.message); }
+      return;
+    case "add-friend":
+      try {
+        await backend.addFriend(id, state.friends.length);
+        toast(`${id} je dodat u prijatelje`);
+      } catch (e) { toast(e.message); }
+      return;
+    case "remove-friend":
+      try {
+        await backend.removeFriend(id);
+        toast(`${id} je uklonjen iz prijatelja`);
+      } catch (e) { toast(e.message); }
+      return;
+    case "message-user":
+      try {
+        const cid = await backend.openDm(id);
+        location.hash = `#/cet/${cid}`;
       } catch (e) { toast(e.message); }
       return;
     case "dismiss-report":

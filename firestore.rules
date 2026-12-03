@@ -14,6 +14,7 @@ rules_version = '2';
 //  - slike uz objave (kolekcija "images") i profilne slike (kolekcija "profiles") su mali JPEG-ovi u bazi
 //  - baner na profilu (kolekcija "banners") menja samo vlasnik naloga
 //  - profilnu sliku (kolekcija "profiles") menja samo vlasnik naloga; brisati je može i administrator
+//  - prijatelji (users/{uid}/friends): lična lista imena, vidi je i menja samo vlasnik
 //  - online igre (kolekcija "matches"): vide ih samo dva igrača; potez sme da odigra samo igrač koji je na redu
 //  - četovi (kolekcija "chats"): vide ih samo članovi; svaka poruka ima rok od 7 dana, posle čega je briše aplikacija
 
@@ -195,6 +196,21 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['value'])
           && request.resource.data.value in [-1, 0, 1];
         allow delete: if false;
+      }
+
+      // Moji prijatelji: users/{uid}/friends/{ime malim slovima}. Lična lista, vidi je i menja samo vlasnik.
+      match /friends/{fid} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && fid.matches('^[a-z0-9_.]{3,20}$')
+          && fid != get(/databases/$(database)/documents/users/$(uid)).data.usernameLower
+          && exists(/databases/$(database)/documents/usernames/$(fid))
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.lower() == fid
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if signedIn() && request.auth.uid == uid;
       }
     }
 
