@@ -1,0 +1,321 @@
+// Četovi: privatne poruke i grupe. Poruke se brišu posle 7 dana.
+// Ovaj modul crta spisak četova (#/cet) i jedan čet (#/cet/<id>). Podatke daje db.js preko ctx.backend.
+
+const SEEN_KEY = "glas.chat.seen.v1";
+const HIDDEN_KEY = "glas.chat.hidden.v1";
+export const CHAT_DAYS = 7;
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function read(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+function write(key, v) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* privatni režim */ }
+}
+
+export function markChatSeen(uid, cid, ms) {
+  const all = read(SEEN_KEY);
+  const mine = (all[uid] = all[uid] || {});
+  if ((mine[cid] || 0) >= ms) return;
+  mine[cid] = ms;
+  write(SEEN_KEY, all);
+}
+
+function hideChat(uid, cid) {
+  const all = read(HIDDEN_KEY);
+  (all[uid] = all[uid] || {})[cid] = Date.now();
+  write(HIDDEN_KEY, all);
+}
+
+// Čet je sakriven dok neko ne pošalje novu poruku. Prazan privatni čet vidi samo onaj ko ga je otvorio.
+export function visibleChats(chats, uid) {
+  const hidden = read(HIDDEN_KEY)[uid] || {};
+  return chats
+    .filter((c) => !(hidden[c.id] && c.lastAt <= hidden[c.id]))
+    .filter((c) => c.type === "group" || c.lastBy || c.createdBy === uid)
+    .sort((a, b) => b.lastAt - a.lastAt);
+}
+
+export function chatUnread(chats, user) {
+  if (!user) return 0;
+  const seen = read(SEEN_KEY)[user.uid] || {};
+  return visibleChats(chats, user.uid).filter((c) => c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0)).length;
+}
+
+const chatTitle = (c, uid) => (c.type === "group" ? c.name : c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "Čet");
+
+let cleanups = [];
+export function unmountChat() {
+  for (const f of cleanups.splice(0)) { try { f(); } catch { /* ignoriši */ } }
+}
+const onCleanup = (f) => cleanups.push(f);
+
+const timeOf = (ms) => new Date(ms).toLocaleTimeString("sr-Latn-RS", { hour: "2-digit", minute: "2-digit" });
+function dayLabel(ms) {
+  const d = new Date(ms), t = new Date();
+  const sod = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((sod(t) - sod(d)) / 864e5);
+  if (diff === 0) return "Danas";
+  if (diff === 1) return "Juče";
+  return d.toLocaleDateString("sr-Latn-RS", { day: "numeric", month: "long" });
+}
+
+export function mountChat(root, ctx, chatId) {
+  unmountChat();
+  const user = ctx.user();
+  root.innerHTML = `<div class="g-wrap c-wrap"></div>`;
+  const box = root.firstChild;
+  if (!user) {
+    box.innerHTML = `<h1 class="g-title">Četovi</h1>
+      <p class="g-sub">Za privatne poruke i grupe moraš da budeš prijavljen.</p>
+      <button type="button" class="btn btn-primary" data-act="login">Prijavi se</button>`;
+    box.addEventListener("click", (e) => { if (e.target.closest('[data-act="login"]')) ctx.login(); });
+    return;
+  }
+  if (chatId) conversation(box, ctx, user, chatId); else list(box, ctx, user);
+}
+
+/* -------------------------------- spisak -------------------------------- */
+
+function list(box, ctx, user) {
+  box.innerHTML = `
+    <h1 class="g-title"><span aria-hidden="true">💬</span> Četovi</h1>
+    <p class="g-sub">Privatne poruke i grupe. Poruke se brišu posle ${CHAT_DAYS} dana.</p>
+    <form class="g-invite" data-cform="dm" autocomplete="off">
+      <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime" autocapitalize="off" spellcheck="false">
+      <button type="submit" class="btn btn-primary">Pošalji poruku</button>
+    </form>
+    <details class="c-newgroup">
+      <summary>+ Nova grupa</summary>
+      <form class="c-groupform" data-cform="group" autocomplete="off">
+        <input name="name" type="text" placeholder="Naziv grupe" minlength="2" maxlength="30" required aria-label="Naziv grupe">
+        <input name="usernames" type="text" placeholder="Članovi (korisnička imena razdvojena zarezom)" aria-label="Članovi grupe" autocapitalize="off" spellcheck="false">
+        <button type="submit" class="btn btn-primary">Napravi grupu</button>
+      </form>
+    </details>
+    <ul class="c-list" aria-label="Tvoji četovi"></ul>`;
+  const ul = box.querySelector(".c-list");
+
+  function draw() {
+    const seen = read(SEEN_KEY)[user.uid] || {};
+    const chats = visibleChats(ctx.chats(), user.uid);
+    ul.innerHTML = chats.length
+      ? chats.map((c) => {
+        const unread = c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0);
+        const title = chatTitle(c, user.uid);
+        const preview = c.lastBy ? `${c.type === "group" || c.lastBy === user.username ? esc(c.lastBy) + ": " : ""}${esc(c.lastText)}` : "Još nema poruka";
+        return `<li><a class="c-row${unread ? " unread" : ""}" href="#/cet/${esc(c.id)}">
+          <span class="c-ava" aria-hidden="true">${c.type === "group" ? "👥" : esc(title.slice(0, 1).toUpperCase())}</span>
+          <span class="c-row-main"><strong>${esc(title)}</strong><span class="c-prev">${preview}</span></span>
+          <span class="c-row-end">${c.lastBy ? `<time>${timeOf(c.lastAt)}</time>` : ""}${unread ? `<i class="c-dot" aria-label="nepročitano"></i>` : ""}</span>
+        </a></li>`;
+      }).join("")
+      : `<li class="c-empty">Još nemaš četova. Upiši korisničko ime i pošalji prvu poruku.</li>`;
+  }
+
+  const run = async (fn) => {
+    try { await fn(); } catch (e) { ctx.toast(e.message || "Nešto nije uspelo."); }
+  };
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector("button");
+    btn.disabled = true;
+    run(async () => {
+      if (f.dataset.cform === "dm") {
+        const id = await ctx.backend.openDm(f.username.value);
+        location.hash = `#/cet/${id}`;
+      } else {
+        const names = f.usernames.value.split(/[\s,;]+/).filter(Boolean);
+        const r = await ctx.backend.createGroup({ name: f.name.value, usernames: names });
+        if (r.failed.length) ctx.toast(`Grupa je napravljena, ali nisu dodati: ${r.failed.join("; ")}`);
+        location.hash = `#/cet/${r.id}`;
+      }
+    }).finally(() => { btn.disabled = false; });
+  });
+  onCleanup(ctx.onChats(draw));
+  draw();
+}
+
+/* -------------------------------- jedan čet ------------------------------- */
+
+function conversation(box, ctx, user, cid) {
+  let chat = null;
+  let msgs = [];
+  let unsub = null;
+  let waited = false;
+  let pendingReport = "";
+  let confirmLeave = false;
+  let addOpen = false;
+  let headSig = "";
+
+  box.innerHTML = `
+    <a class="g-back" href="#/cet">← Četovi</a>
+    <div class="c-head"></div>
+    <div class="c-body"><p class="g-note">Učitavam…</p></div>`;
+  const head = box.querySelector(".c-head");
+  const body = box.querySelector(".c-body");
+
+  const timer = setTimeout(() => { waited = true; sync(); }, 2500);
+  onCleanup(() => { clearTimeout(timer); if (unsub) unsub(); });
+
+  const run = async (fn) => {
+    try { await fn(); } catch (e) { ctx.toast(e.message || "Nešto nije uspelo."); }
+  };
+
+  function markSeen() {
+    if (!chat) return;
+    markChatSeen(user.uid, cid, Math.max(Date.now(), chat.lastAt));
+    if (ctx.refresh) ctx.refresh();
+  }
+
+  function renderHead() {
+    if (!chat) { head.innerHTML = ""; return; }
+    const title = chatTitle(chat, user.uid);
+    const isGroup = chat.type === "group";
+    head.innerHTML = `
+      <div class="c-head-main">
+        <h1 class="g-title">${isGroup ? "👥 " : ""}${esc(title)}</h1>
+        ${isGroup ? `<p class="g-note">${chat.memberNames.map(esc).join(", ")}</p>` : ""}
+      </div>
+      <div class="c-actions">
+        ${isGroup ? `<button type="button" class="btn btn-small ghost" data-act="add">Dodaj člana</button>
+          ${confirmLeave
+            ? `<button type="button" class="btn btn-small btn-danger" data-act="leave-yes">Da, napusti</button><button type="button" class="btn btn-small ghost" data-act="leave-no">Ne</button>`
+            : `<button type="button" class="btn btn-small ghost" data-act="leave">Napusti grupu</button>`}`
+          : `<button type="button" class="btn btn-small ghost" data-act="hide">Sakrij čet</button>`}
+      </div>
+      ${addOpen ? `<form class="g-invite c-add" data-cform="add" autocomplete="off">
+        <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime novog člana" autocapitalize="off" spellcheck="false">
+        <button type="submit" class="btn btn-primary">Dodaj</button></form>` : ""}`;
+  }
+
+  function msgHtml() {
+    const live = msgs.filter((m) => m.expiresAt > Date.now());
+    if (!live.length) return `<p class="c-empty">Još nema poruka. Napiši prvu.</p>`;
+    let out = "";
+    let lastDay = "";
+    let lastAuthor = "";
+    for (const m of live) {
+      const day = dayLabel(m.createdAt);
+      if (day !== lastDay) { out += `<div class="c-day"><span>${day}</span></div>`; lastDay = day; lastAuthor = ""; }
+      const mine = m.authorId === user.uid;
+      const showName = chat.type === "group" && !mine && lastAuthor !== m.authorId;
+      lastAuthor = m.authorId;
+      out += `<div class="c-msg ${mine ? "mine" : "theirs"}" data-id="${esc(m.id)}">
+        ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
+        <div class="c-bubble">${esc(m.text)}</div>
+        <div class="c-meta"><time>${timeOf(m.createdAt)}</time>${mine
+          ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
+          : pendingReport === m.id
+            ? `<button type="button" class="c-link danger" data-act="report-yes" data-id="${esc(m.id)}">Potvrdi prijavu</button><button type="button" class="c-link" data-act="report-no">Ne</button>`
+            : `<button type="button" class="c-link" data-act="report" data-id="${esc(m.id)}">Prijavi</button>`}</div>
+      </div>`;
+    }
+    return out;
+  }
+
+  function renderMsgs() {
+    const el = body.querySelector(".c-msgs");
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const lastMine = msgs.length && msgs[msgs.length - 1].authorId === user.uid;
+    el.innerHTML = msgHtml();
+    if (nearBottom || lastMine || !el.dataset.scrolled) { el.scrollTop = el.scrollHeight; el.dataset.scrolled = "1"; }
+  }
+
+  function buildBody() {
+    body.innerHTML = `
+      <div class="c-msgs" role="log" aria-live="polite" aria-label="Poruke"></div>
+      <form class="c-send" data-cform="send" autocomplete="off">
+        <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka" required></textarea>
+        <button type="submit" class="btn btn-primary">Pošalji</button>
+      </form>
+      <p class="g-note">Poruke se brišu posle ${CHAT_DAYS} dana.</p>`;
+    const ta = body.querySelector("textarea");
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); body.querySelector("form").requestSubmit(); }
+    });
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; });
+    ta.focus();
+  }
+
+  function sync() {
+    chat = ctx.chats().find((c) => c.id === cid) || null;
+    if (!chat) {
+      if (unsub) { unsub(); unsub = null; }
+      head.innerHTML = "";
+      body.innerHTML = waited
+        ? `<p class="g-status">Čet ne postoji ili više nisi u njemu.</p><a class="btn" href="#/cet">Nazad na četove</a>`
+        : `<p class="g-note">Učitavam…</p>`;
+      return;
+    }
+    const sig = JSON.stringify([chat.name, chat.memberNames]);
+    if (sig !== headSig) { headSig = sig; renderHead(); }
+    if (!body.querySelector(".c-msgs")) buildBody();
+    if (!unsub) {
+      let first = true;
+      unsub = ctx.backend.subscribeMessages(cid, (list) => {
+        msgs = list;
+        renderMsgs();
+        markSeen();
+        if (first) { first = false; ctx.backend.cleanupMessages(cid); }
+      }, () => {
+        const el = body.querySelector(".c-msgs");
+        if (el) el.innerHTML = `<p class="c-empty">Poruke se ne učitavaju. Proveri da li su najnovija pravila objavljena u Firebase konzoli.</p>`;
+      });
+    }
+    markSeen();
+  }
+
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.dataset.cform === "send") {
+      const text = f.text.value;
+      if (!text.trim()) return;
+      f.text.value = "";
+      f.text.style.height = "auto";
+      run(async () => {
+        try { await ctx.backend.sendMessage(cid, text); } catch (err) { f.text.value = text; throw err; }
+      });
+    } else if (f.dataset.cform === "add") {
+      run(async () => {
+        await ctx.backend.addGroupMember(cid, f.username.value);
+        addOpen = false;
+        ctx.toast("Član je dodat.");
+      });
+    }
+  });
+
+  box.addEventListener("click", (e) => {
+    const t = e.target.closest("button[data-act]");
+    if (!t) return;
+    const act = t.dataset.act;
+    if (act === "add") { addOpen = !addOpen; renderHead(); const i = head.querySelector("input"); if (i) i.focus(); }
+    else if (act === "leave") { confirmLeave = true; renderHead(); }
+    else if (act === "leave-no") { confirmLeave = false; renderHead(); }
+    else if (act === "leave-yes") run(async () => { await ctx.backend.leaveChat(cid); location.hash = "#/cet"; });
+    else if (act === "hide") { hideChat(user.uid, cid); if (ctx.refresh) ctx.refresh(); location.hash = "#/cet"; }
+    else if (act === "del") run(() => ctx.backend.deleteMessage(cid, t.dataset.id));
+    else if (act === "report") { pendingReport = t.dataset.id; renderMsgs(); }
+    else if (act === "report-no") { pendingReport = ""; renderMsgs(); }
+    else if (act === "report-yes") {
+      const m = msgs.find((x) => x.id === t.dataset.id);
+      pendingReport = "";
+      renderMsgs();
+      if (!m) return;
+      run(async () => {
+        await ctx.backend.report({
+          targetType: "message", targetId: m.id, postId: cid, reason: "Neprimerena poruka u četu",
+          snippet: `${m.authorName}: ${m.text}`.slice(0, 200),
+        });
+        ctx.toast("Prijavljeno. Moderator će pregledati.");
+      });
+    }
+  });
+
+  onCleanup(ctx.onChats(sync));
+  sync();
+}

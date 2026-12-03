@@ -25,6 +25,8 @@
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
+//  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
+//  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
 
 import { COMMUNITIES, FORUM_LIMITS, isBuiltin, slugify } from "./communities.js";
 import { buildSeed } from "./seed.js";
@@ -33,6 +35,7 @@ const FIREBASE_VERSION = "10.12.2";
 const CDN = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
 
 export const USERNAME_RE = /^[A-Za-z0-9_.]{3,20}$/;
+export const CHAT_DAYS = 7; // poruke u četu se brišu posle ovoliko dana
 export const ONLINE_GAMES = ["sah", "iksoks"];
 export const LIMITS = { title: 150, body: 5000, url: 500, comment: 2000, reason: 300 };
 
@@ -186,6 +189,27 @@ function newMatchFields(me, game, guestUid, guestName) {
   };
 }
 
+function checkChatName(me, username) {
+  const name = String(username || "").trim().replace(/^@/, "");
+  if (!USERNAME_RE.test(name)) throw fail("Upiši tačno korisničko ime (slova, brojevi, tačka i donja crta).");
+  if (name.toLowerCase() === me.username.toLowerCase()) throw fail("To si ti.");
+  return name;
+}
+
+function checkChatText(text) {
+  const t = String(text || "").trim();
+  if (t.length > 1000) throw fail("Poruka je predugačka (najviše 1000 znakova).");
+  return t;
+}
+
+function checkGroupName(name) {
+  const n = String(name || "").trim();
+  if (n.length < 2 || n.length > 30) throw fail("Naziv grupe ima 2–30 znakova.");
+  return n;
+}
+
+const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
+
 function validateRegistration({ username, email, password }) {
   if (!USERNAME_RE.test(username || ""))
     throw fail("Korisničko ime ima 3–20 znakova: slova bez dijakritika, brojevi, tačka i donja crta.");
@@ -208,7 +232,7 @@ async function createFirebaseBackend(config) {
   const db = fs.getFirestore(app);
   const {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
-    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment,
+    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp,
   } = fs;
 
   const toMs = (v) =>
@@ -523,6 +547,163 @@ async function createFirebaseBackend(config) {
         await deleteDoc(doc(db, "matches", id));
       } catch (e) {
         throw friendlyError(e);
+      }
+    },
+
+    // Četovi: kolekcija "chats" (privatne poruke i grupe) i podkolekcija "messages". Poruke se brišu posle CHAT_DAYS dana.
+    subscribeChats(uid, cb) {
+      const q = query(collection(db, "chats"), where("members", "array-contains", uid));
+      return watch(q, (s) => s.docs.map((d) => { const c = mapDoc(d); c.lastAt = toMs(c.lastAt); return c; }), cb, () => {});
+    },
+
+    subscribeMessages(cid, cb, errCb) {
+      const q = query(collection(db, "chats", cid, "messages"), orderBy("createdAt", "desc"), limit(100));
+      return watch(q, (s) => s.docs.map((d) => { const m = mapDoc(d); m.expiresAt = toMs(m.expiresAt); return m; }).reverse(), cb, errCb);
+    },
+
+    async openDm(username) {
+      const me = need();
+      const name = checkChatName(me, username);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "usernames", name.toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (!snap.exists()) throw fail(`Korisnik „${name}“ ne postoji.`);
+      const other = snap.data().uid;
+      const id = dmId(me.uid, other);
+      const ref = doc(db, "chats", id);
+      try {
+        if (!(await getDoc(ref)).exists()) {
+          const mineFirst = me.uid < other;
+          await setDoc(ref, {
+            type: "dm", name: "",
+            members: mineFirst ? [me.uid, other] : [other, me.uid],
+            memberNames: mineFirst ? [me.username, name] : [name, me.username],
+            createdBy: me.uid, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastBy: "", lastText: "",
+          });
+        }
+      } catch (e) {
+        if (e && e.code === "permission-denied") throw fail("Čet nije otvoren. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+      return id;
+    },
+
+    async createGroup({ name, usernames }) {
+      const me = need();
+      const title = checkGroupName(name);
+      const names = [...new Set((usernames || []).map((u) => String(u).trim().replace(/^@/, "")).filter(Boolean))];
+      names.forEach((n) => checkChatName(me, n));
+      if (names.length > 19) throw fail("Grupa može da ima najviše 20 članova.");
+      const ref = doc(collection(db, "chats"));
+      try {
+        await setDoc(ref, {
+          type: "group", name: title, members: [me.uid], memberNames: [me.username],
+          createdBy: me.uid, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastBy: "", lastText: "",
+        });
+      } catch (e) {
+        if (e && e.code === "permission-denied") throw fail("Grupa nije napravljena. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+      const failed = [];
+      for (const n of names) {
+        try { await this.addGroupMember(ref.id, n); } catch (e) { failed.push(`${n}: ${e.message}`); }
+      }
+      return { id: ref.id, failed };
+    },
+
+    async addGroupMember(cid, username) {
+      const me = need();
+      const name = checkChatName(me, username);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "usernames", name.toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (!snap.exists()) throw fail(`Korisnik „${name}“ ne postoji.`);
+      const uid = snap.data().uid;
+      const ref = doc(db, "chats", cid);
+      try {
+        await runTransaction(db, async (tx) => {
+          const s = await tx.get(ref);
+          if (!s.exists() || s.data().type !== "group") throw fail("Grupa ne postoji.");
+          const c = s.data();
+          if (c.members.includes(uid)) throw fail("Već je u grupi.");
+          if (c.members.length >= 20) throw fail("Grupa je puna (najviše 20 članova).");
+          tx.update(ref, { members: [...c.members, uid], memberNames: [...c.memberNames, name] });
+        });
+      } catch (e) {
+        throw e && e.code ? friendlyError(e) : e;
+      }
+    },
+
+    async leaveChat(cid) {
+      const me = need();
+      const ref = doc(db, "chats", cid);
+      try {
+        const s = await getDoc(ref);
+        if (!s.exists()) return;
+        const c = s.data();
+        if (c.members.length <= 1) {
+          // poslednji član briše poruke, pa i grupu
+          const msgs = await getDocs(query(collection(db, "chats", cid, "messages"), limit(400)));
+          const batch = writeBatch(db);
+          msgs.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          await deleteDoc(ref);
+          return;
+        }
+        const i = c.members.indexOf(me.uid);
+        await updateDoc(ref, {
+          members: c.members.filter((_, k) => k !== i),
+          memberNames: c.memberNames.filter((_, k) => k !== i),
+        });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async sendMessage(cid, text) {
+      const me = need();
+      const t = checkChatText(text);
+      if (!t) return;
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(collection(db, "chats", cid, "messages")), {
+          authorId: me.uid, authorName: me.username, text: t, createdAt: serverTimestamp(),
+          expiresAt: Timestamp.fromMillis(Date.now() + CHAT_DAYS * 864e5),
+        });
+        batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t.slice(0, 60) });
+        await batch.commit();
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async deleteMessage(cid, mid) {
+      need();
+      try {
+        await deleteDoc(doc(db, "chats", cid, "messages", mid));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Briše istekle poruke (starije od CHAT_DAYS dana). Poziva se kad neko otvori čet.
+    async cleanupMessages(cid) {
+      if (!profile) return 0;
+      try {
+        const snap = await getDocs(query(collection(db, "chats", cid, "messages"), where("expiresAt", "<=", Timestamp.now()), limit(100)));
+        if (snap.empty) return 0;
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        return snap.size;
+      } catch (e) {
+        return 0;
       }
     },
 
@@ -959,6 +1140,113 @@ function createDemoBackend() {
       need();
       data.matches = (data.matches || []).filter((z) => z.id !== id);
       save();
+    },
+
+    // Četovi (demo): sve se čuva u localStorage, pa se razgovor probava prijavom kao drugi nalog.
+    subscribeChats(uid, cb) {
+      return sub(() => (data.chats || []).filter((c) => c.members.includes(uid)), cb);
+    },
+
+    subscribeMessages(cid, cb) {
+      return sub(() => ((data.chatMsgs || {})[cid] || []).slice(-100), cb);
+    },
+
+    async openDm(username) {
+      const m = need();
+      const name = checkChatName(m, username);
+      const o = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
+      if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
+      const id = dmId(m.uid, o.uid);
+      data.chats = data.chats || [];
+      if (!data.chats.some((c) => c.id === id)) {
+        const mineFirst = m.uid < o.uid;
+        data.chats.push({
+          id, type: "dm", name: "", members: mineFirst ? [m.uid, o.uid] : [o.uid, m.uid],
+          memberNames: mineFirst ? [m.username, o.username] : [o.username, m.username],
+          createdBy: m.uid, createdAt: Date.now(), lastAt: Date.now(), lastBy: "", lastText: "",
+        });
+        save();
+      }
+      return id;
+    },
+
+    async createGroup({ name, usernames }) {
+      const m = need();
+      const title = checkGroupName(name);
+      const names = [...new Set((usernames || []).map((u) => String(u).trim().replace(/^@/, "")).filter(Boolean))];
+      names.forEach((n) => checkChatName(m, n));
+      if (names.length > 19) throw fail("Grupa može da ima najviše 20 članova.");
+      data.chats = data.chats || [];
+      const id = newId();
+      data.chats.push({
+        id, type: "group", name: title, members: [m.uid], memberNames: [m.username],
+        createdBy: m.uid, createdAt: Date.now(), lastAt: Date.now(), lastBy: "", lastText: "",
+      });
+      save();
+      const failed = [];
+      for (const n of names) {
+        try { await this.addGroupMember(id, n); } catch (e) { failed.push(`${n}: ${e.message}`); }
+      }
+      return { id, failed };
+    },
+
+    async addGroupMember(cid, username) {
+      const m = need();
+      const name = checkChatName(m, username);
+      const c = (data.chats || []).find((x) => x.id === cid && x.type === "group");
+      if (!c) throw fail("Grupa ne postoji.");
+      const o = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
+      if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
+      if (c.members.includes(o.uid)) throw fail("Već je u grupi.");
+      if (c.members.length >= 20) throw fail("Grupa je puna (najviše 20 članova).");
+      c.members.push(o.uid);
+      c.memberNames.push(name);
+      save();
+    },
+
+    async leaveChat(cid) {
+      const m = need();
+      const c = (data.chats || []).find((x) => x.id === cid);
+      if (!c) return;
+      if (c.members.length <= 1) {
+        data.chats = data.chats.filter((x) => x.id !== cid);
+        if (data.chatMsgs) delete data.chatMsgs[cid];
+      } else {
+        const i = c.members.indexOf(m.uid);
+        c.members.splice(i, 1);
+        c.memberNames.splice(i, 1);
+      }
+      save();
+    },
+
+    async sendMessage(cid, text) {
+      const m = need();
+      const t = checkChatText(text);
+      if (!t) return;
+      const c = (data.chats || []).find((x) => x.id === cid && x.members.includes(m.uid));
+      if (!c) throw fail("Nemaš pristup ovom četu.");
+      data.chatMsgs = data.chatMsgs || {};
+      (data.chatMsgs[cid] = data.chatMsgs[cid] || []).push({
+        id: newId(), authorId: m.uid, authorName: m.username, text: t, createdAt: Date.now(), expiresAt: Date.now() + CHAT_DAYS * 864e5,
+      });
+      Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t.slice(0, 60) });
+      save();
+    },
+
+    async deleteMessage(cid, mid) {
+      need();
+      const list = (data.chatMsgs || {})[cid];
+      if (list) data.chatMsgs[cid] = list.filter((x) => x.id !== mid);
+      save();
+    },
+
+    async cleanupMessages(cid) {
+      const list = (data.chatMsgs || {})[cid];
+      if (!list) return 0;
+      const keep = list.filter((x) => x.expiresAt > Date.now());
+      const n = list.length - keep.length;
+      if (n) { data.chatMsgs[cid] = keep; save(); }
+      return n;
     },
 
     async deleteForum(id) {

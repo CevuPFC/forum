@@ -96,6 +96,20 @@ Ovo je forum za maloletne učenike, pa razmisli o ovome pre otvaranja:
 | `communities.js` | Lista foruma, emoji i boje |
 | `games.js` | Igre: šah (interfejs), zmijice, Block Blast, iks-oks |
 | `chess-engine.js` | Šahovska pravila i računar (alfa-beta pretraga) |
+| `chat.js` | Četovi: spisak, privatne poruke, grupe |
 | `seed.js` | Probne objave za demo režim |
 | `firebase-config.js` | Tvoja Firebase konfiguracija |
 | `firestore.rules` | Pravila baze (ko sme šta) |
+
+## Četovi
+
+Meni „Četovi“ (adresa `#/cet`): privatne poruke (upišeš korisničko ime) i grupe do 20 članova. Poruke se čuvaju 7 dana (`CHAT_DAYS` u `db.js`). Istekle poruke se ne prikazuju, a briše ih aplikacija čim neko od članova otvori čet (Firebase sam od sebe briše dokumente samo uz uključenu naplatu). Poruke vide samo članovi četa, a moderatori ih ne mogu čitati. Zato svaka poruka ima dugme „Prijavi“, koje u prijave šalje tekst te poruke. Za rad su potrebna najnovija pravila u `firestore.rules`.
+
+## Instalacija kao aplikacija (PWA i APK)
+
+Sajt ima `manifest.json`, `sw.js` i ikonice u folderu `icons/`, pa može da se instalira kao aplikacija.
+
+- **Bez APK-a:** na telefonu otvori sajt u Chrome-u, tri tačke > „Instaliraj aplikaciju“ (ili „Dodaj na početni ekran“).
+- **APK:** otvori pwabuilder.com, unesi adresu sajta (npr. `https://cevupfc.github.io/forum/`), klikni Start pa Package for stores > Android. Skini zip, u njemu je `.apk` (za instalaciju direktno na telefon) i `.aab` (za Play Store). Sačuvaj ključ za potpisivanje (`signing.keystore` i lozinke) jer ti treba za svako ažuriranje APK-a.
+- Aplikacija je uvek isti sajt: kad otpremiš nove fajlove na GitHub, vidi se nova verzija bez ponovne instalacije APK-a.
+- Ako je sajt u podfolderu (`/forum/`), APK će iznad aplikacije pokazati Chrome traku. Da nestane, sajt mora da bude na korenu domena (repozitorijum `cevupfc.github.io` ili sopstveni domen) i da se u koren stavi fajl `.well-known/assetlinks.json` koji PWABuilder generiše.
