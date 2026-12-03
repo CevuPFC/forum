@@ -2,6 +2,7 @@ import { firebaseConfig, settings } from "./firebase-config.js";
 import { COMMUNITIES, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
+import { mountGames, unmountGames, gameName } from "./games.js";
 
 /* ------------------------------------------------------------------ */
 /* Stanje                                                              */
@@ -32,6 +33,7 @@ const state = {
   busy: new Set(),
   uploading: false,
   notifs: [],
+  matches: [],
   staff: new Set(),
 };
 
@@ -40,6 +42,9 @@ let unsubForums = null;
 let unsubVotes = null;
 let unsubReports = null;
 let unsubNotifs = null;
+let unsubMatches = null;
+let matchSeen = null; // ID-evi partija koje su već stigle (da se za nove pozive pokaže poruka)
+const matchListeners = new Set();
 let unsubStaff = null;
 let notifSeen = null; // ID-evi notifikacija koje su već stigle (da se za nove pokaže poruka)
 let routeSubs = [];
@@ -149,6 +154,7 @@ const icon = {
   grid: svg('<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>', 22),
   plus: svg('<path d="M12 5v14M5 12h14"/>', 26, 'stroke-width="2.6"'),
   user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>', 22),
+  games: svg('<path d="M7 8h10a4 4 0 014 4v2a3 3 0 01-5.3 1.9L14 14h-4l-1.7 1.9A3 3 0 013 14v-2a4 4 0 014-4z"/><path d="M8 11v3M6.5 12.5h3M16 11.5h.01M18 13.5h.01"/>', 22),
 };
 
 function hue(name) {
@@ -209,9 +215,16 @@ function parseRoute() {
     case "u": return { name: "user", username: parts[1] || "" };
     case "novo": return { name: "new", community: parts[1] || "" };
     case "prijave": return { name: "reports" };
+    case "igre": return { name: "games", game: parts[1] || "", match: parts[2] || "" };
     default: return { name: "feed", community: "" };
   }
 }
+
+// Pozivi koje čekaju moj odgovor i partije u kojima sam ja na potezu
+const gamesPending = () => {
+  const me = state.user && state.user.uid;
+  return me ? state.matches.filter((m) => (m.status === "invited" && m.guest === me) || (m.status === "active" && m.turnUid === me)).length : 0;
+};
 
 const readingAllowed = () => !settings.requireLoginToRead || Boolean(state.user);
 
@@ -224,6 +237,7 @@ function onRoute() {
   const prev = state.route;
   state.route = parseRoute();
   clearRouteSubs();
+  unmountGames();
   state.reply = null;
 
   if (state.route.name === "post") {
@@ -296,7 +310,25 @@ function syncUserSubs() {
   if (unsubNotifs) { unsubNotifs(); unsubNotifs = null; }
   state.notifs = [];
   notifSeen = null;
+  if (unsubMatches) { unsubMatches(); unsubMatches = null; }
+  state.matches = [];
+  matchSeen = null;
+  // Prijava ili odjava menja šta igre smeju da prikažu: ponovo ih pokreni pri sledećem iscrtavanju.
+  const gr = $("#main .games-root");
+  if (gr) delete gr.dataset.mounted;
   if (state.user) {
+    unsubMatches = backend.subscribeMatches(state.user.uid, (list) => {
+      const me = state.user && state.user.uid;
+      if (matchSeen) {
+        const fresh = list.filter((m) => m.status === "invited" && m.guest === me && !matchSeen.has(m.id));
+        if (fresh.length) toast(fresh.length === 1 ? `${fresh[0].hostName} te poziva na ${gameName(fresh[0].game).toLowerCase()}. Pogledaj u Igrama.` : `${fresh.length} nova poziva na igru`);
+      }
+      matchSeen = new Set(list.map((m) => m.id));
+      state.matches = list;
+      renderSidebar();
+      renderBottomNav();
+      matchListeners.forEach((fn) => fn());
+    });
     unsubNotifs = backend.subscribeNotifications(state.user.uid, (list) => {
       if (notifSeen) {
         const fresh = list.filter((n) => !n.read && !notifSeen.has(n.id));
@@ -362,10 +394,12 @@ function render() {
       case "new": html = newPostView(); break;
       case "user": html = userView(); break;
       case "reports": html = reportsView(); break;
+      case "games": html = gamesView(); break;
       default: html = feedView();
     }
   }
-  $("#main").innerHTML = html;
+  if (html === null) { /* igra je već pokrenuta, ne diramo je */ }
+  else { unmountGames(); $("#main").innerHTML = html; }
   updateTitle();
   restore();
   ensurePhotos();
@@ -408,6 +442,7 @@ function updateTitle() {
   else if (r.name === "new") t = "Nova objava | Glas";
   else if (r.name === "user") t = `${r.username} | Glas`;
   else if (r.name === "reports") t = "Prijave | Glas";
+  else if (r.name === "games") t = `${gameName(r.game) || "Igre"} | Glas`;
   const u = unreadCount();
   document.title = u ? `(${u}) ${t}` : t;
 }
@@ -465,6 +500,10 @@ function renderSidebar() {
       ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}</a></li>`).join("")}
       ${reportsLink}
     </ul>
+    <h2 class="side-h">Zabava</h2>
+    <ul>
+      <li><a class="side-link" href="#/igre"${cur(r.name === "games")}>${emo({ emoji: "🎮", color: "#6D4AFF" })}Igre${gamesPending() ? `<span class="count">${gamesPending()}</span>` : ""}</a></li>
+    </ul>
     ${newForumButton()}`;
 }
 
@@ -497,6 +536,7 @@ function renderBottomNav() {
     <a class="bn-item" href="#/"${cur(r.name === "feed")}>${icon.home}Početna</a>
     <button class="bn-item" type="button" data-action="forums">${icon.grid}Forumi</button>
     <a class="bn-plus" href="${newPostHref()}" aria-label="Nova objava">${icon.plus}</a>
+    <a class="bn-item" href="#/igre"${cur(r.name === "games")}>${icon.games}Igre${gamesPending() ? `<span class="bn-badge">${gamesPending()}</span>` : ""}</a>
     ${profile}`;
 }
 
@@ -512,6 +552,29 @@ function renderBanner() {
 }
 
 /* ---------- Pogledi ---------- */
+
+// Igre imaju sopstveni tajmer i stanje, pa ih ne iscrtavamo iznova pri svakoj izmeni podataka.
+function gamesView() {
+  const main = $("#main");
+  const root = main.querySelector(".games-root");
+  const { game = "", match = "" } = state.route;
+  const key = match ? `${game}/${match}` : game;
+  if (root && root.dataset.game === key && root.dataset.mounted === "1") return null;
+  main.innerHTML = `<div class="games-root" data-game="${esc(key)}"></div>`;
+  const el = main.querySelector(".games-root");
+  mountGames(el, game, {
+    matchId: match,
+    backend,
+    user: () => state.user,
+    matches: () => state.matches,
+    onMatches: (fn) => { matchListeners.add(fn); return () => matchListeners.delete(fn); },
+    toast,
+    login: () => authDialog("login", "Prijavi se da igraš sa drugim korisnicima."),
+  });
+  el.dataset.game = key;
+  el.dataset.mounted = "1";
+  return null;
+}
 
 const loadingView = () => `<div class="panel skeleton" aria-busy="true"><span></span><span></span><span></span></div>`;
 

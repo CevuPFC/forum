@@ -23,6 +23,8 @@
 //  createComment({postId,parentId,body,postTitle,notify:[{uid,type}]})   type: "comment" | "reply"
 //  loadPhotos(imena) -> {ime: dataUrl|""}, setPhoto(dataUrl), removePhoto(ime)   (profilne slike)
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
+//  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
+//  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 
 import { COMMUNITIES, FORUM_LIMITS, isBuiltin, slugify } from "./communities.js";
 import { buildSeed } from "./seed.js";
@@ -31,6 +33,7 @@ const FIREBASE_VERSION = "10.12.2";
 const CDN = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
 
 export const USERNAME_RE = /^[A-Za-z0-9_.]{3,20}$/;
+export const ONLINE_GAMES = ["sah", "iksoks"];
 export const LIMITS = { title: 150, body: 5000, url: 500, comment: 2000, reason: 300 };
 
 export async function createBackend(config) {
@@ -163,6 +166,24 @@ function validateComment(body) {
   if (!b) throw fail("Komentar ne može da bude prazan.");
   if (b.length > LIMITS.comment) throw fail(`Komentar može imati najviše ${LIMITS.comment} znakova.`);
   return b;
+}
+
+function checkInvite(me, game, username) {
+  const name = String(username || "").trim().replace(/^@/, "");
+  if (!ONLINE_GAMES.includes(game)) throw fail("Ta igra nema online režim.");
+  if (!USERNAME_RE.test(name)) throw fail("Upiši tačno korisničko ime (slova, brojevi, tačka i donja crta).");
+  if (name.toLowerCase() === me.username.toLowerCase()) throw fail("Ne možeš da pozoveš sebe.");
+  return name;
+}
+
+function newMatchFields(me, game, guestUid, guestName) {
+  const sides = game === "sah" ? ["w", "b"] : ["X", "O"];
+  const hostFirst = Math.random() < 0.5;
+  return {
+    game, host: me.uid, hostName: me.username, guest: guestUid, guestName,
+    players: [me.uid, guestUid], status: "invited", moves: [],
+    turnUid: hostFirst ? me.uid : guestUid, hostSide: hostFirst ? sides[0] : sides[1], result: "",
+  };
 }
 
 function validateRegistration({ username, email, password }) {
@@ -432,6 +453,74 @@ async function createFirebaseBackend(config) {
           snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
           await batch.commit();
         }
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Online igre: kolekcija "matches". Poziv se šalje preko korisničkog imena.
+    subscribeMatches(uid, cb) {
+      const q = query(collection(db, "matches"), where("players", "array-contains", uid));
+      return watch(q, (s) => s.docs.map((d) => { const m = mapDoc(d); m.updatedAt = toMs(m.updatedAt); return m; }), cb, () => {});
+    },
+
+    async inviteToGame({ game, username }) {
+      const me = need();
+      const name = checkInvite(me, game, username);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "usernames", name.toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (!snap.exists()) throw fail(`Korisnik „${name}“ ne postoji.`);
+      try {
+        const ref = await addDoc(collection(db, "matches"), {
+          ...newMatchFields(me, game, snap.data().uid, name),
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+        return ref.id;
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Poziv nije poslat. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+    },
+
+    // accept: true = prihvati, false = odbij (gost); cancel: domaćin povlači poziv
+    async answerInvite(id, action) {
+      need();
+      const status = { accept: "active", decline: "declined", cancel: "cancelled" }[action];
+      if (!status) return;
+      try {
+        await updateDoc(doc(db, "matches", id), { status, updatedAt: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async playMatch(id, { moves, status, result, turnUid }) {
+      need();
+      try {
+        await updateDoc(doc(db, "matches", id), { moves, status, result, turnUid, updatedAt: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async resignMatch(id, result) {
+      need();
+      try {
+        await updateDoc(doc(db, "matches", id), { status: "done", result, updatedAt: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async removeMatch(id) {
+      need();
+      try {
+        await deleteDoc(doc(db, "matches", id));
       } catch (e) {
         throw friendlyError(e);
       }
@@ -820,6 +909,55 @@ function createDemoBackend() {
       const m = need();
       data.notifications = data.notifications || {};
       data.notifications[m.uid] = [];
+      save();
+    },
+
+    // Online igre (demo): partije su u localStorage, pa se igra tako što se prijaviš kao drugi nalog.
+    subscribeMatches(uid, cb) {
+      return sub(() => (data.matches || []).filter((m) => m.players.includes(uid)), cb);
+    },
+
+    async inviteToGame({ game, username }) {
+      const m = need();
+      const name = checkInvite(m, game, username);
+      const g = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
+      if (!g) throw fail(`Korisnik „${name}“ ne postoji.`);
+      data.matches = data.matches || [];
+      const id = newId();
+      data.matches.push({ id, ...newMatchFields(m, game, g.uid, g.username), createdAt: Date.now(), updatedAt: Date.now() });
+      save();
+      return id;
+    },
+
+    async answerInvite(id, action) {
+      need();
+      const x = (data.matches || []).find((z) => z.id === id);
+      const status = { accept: "active", decline: "declined", cancel: "cancelled" }[action];
+      if (!x || !status || x.status !== "invited") return;
+      x.status = status;
+      x.updatedAt = Date.now();
+      save();
+    },
+
+    async playMatch(id, { moves, status, result, turnUid }) {
+      const m = need();
+      const x = (data.matches || []).find((z) => z.id === id);
+      if (!x || x.status !== "active" || x.turnUid !== m.uid) throw fail("Nisi na potezu.");
+      Object.assign(x, { moves, status, result, turnUid, updatedAt: Date.now() });
+      save();
+    },
+
+    async resignMatch(id, result) {
+      need();
+      const x = (data.matches || []).find((z) => z.id === id);
+      if (!x || x.status !== "active") return;
+      Object.assign(x, { status: "done", result, updatedAt: Date.now() });
+      save();
+    },
+
+    async removeMatch(id) {
+      need();
+      data.matches = (data.matches || []).filter((z) => z.id !== id);
       save();
     },
 

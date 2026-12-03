@@ -16,6 +16,8 @@ Sajt je običan HTML/CSS/JS bez build koraka, pa može direktno na GitHub Pages.
 - Prijavljivanje neprimerenog sadržaja i stranica „Prijave“ za administratore
 - Brisanje sopstvenih objava i komentara; administrator briše sve
 - Tamna neon tema (podrazumevana) i svetla tema
+- Igre (meni „Igre“, adresa `#/igre`): šah protiv računara (tri nivoa, sva pravila uključujući rokadu, en passant i promociju), zmijice, Block Blast i iks-oks. Rade u pregledaču bez servera; rekordi se čuvaju samo na tom uređaju (localStorage). Protiv računara ne traže nikakvu promenu u Firebase-u.
+- Online partije (šah i iks-oks): na stranici „Igre“ upišeš korisničko ime prijatelja i izabereš igru. Poziv mu stiže čim otvori Glas (broj pored „Igre“ i obaveštenje), a kad prihvati, igrate u realnom vremenu. Partije su u kolekciji `matches` i vide ih samo oba igrača. Za ovo moraš da objaviš novi `firestore.rules`. Pravila baze čuvaju ko sme da menja partiju i čiji je red, a da li je potez po pravilima šaha proveravaju aplikacije igrača (ko izmeni kod u pregledaču može da vara). Ne postoji push obaveštenje: poziv i potez se vide dok je Glas otvoren.
 
 ## Isprobaj odmah (demo režim)
 
@@ -92,6 +94,8 @@ Ovo je forum za maloletne učenike, pa razmisli o ovome pre otvaranja:
 | `db.js` | Veza sa Firebase-om i demo režim |
 | `uploads-config.js` | Podaci za Cloudinary (slike i video) |
 | `communities.js` | Lista foruma, emoji i boje |
+| `games.js` | Igre: šah (interfejs), zmijice, Block Blast, iks-oks |
+| `chess-engine.js` | Šahovska pravila i računar (alfa-beta pretraga) |
 | `seed.js` | Probne objave za demo režim |
 | `firebase-config.js` | Tvoja Firebase konfiguracija |
 | `firestore.rules` | Pravila baze (ko sme šta) |

@@ -14,6 +14,7 @@ rules_version = '2';
 //  - slike uz objave (kolekcija "images") i profilne slike (kolekcija "profiles") su mali JPEG-ovi u bazi
 //  - baner na profilu (kolekcija "banners") menja samo vlasnik naloga
 //  - profilnu sliku (kolekcija "profiles") menja samo vlasnik naloga; brisati je može i administrator
+//  - online igre (kolekcija "matches"): vide ih samo dva igrača; potez sme da odigra samo igrač koji je na redu
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -257,6 +258,67 @@ service cloud.firestore {
       );
 
       allow delete: if isAdmin();
+    }
+
+    // Online igre (šah, iks-oks): matches/{id}. Poziva se preko korisničkog imena.
+    // moves je lista poteza po redu; stanje table se računa iz nje. Pravila čuvaju ko sme da menja šta
+    // (poziv, red na potezu, predaja), a da li je potez po pravilima igre proveravaju sami igrači u aplikaciji.
+    match /matches/{mid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.players;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(
+             ['game', 'host', 'hostName', 'guest', 'guestName', 'players', 'status', 'moves', 'turnUid', 'hostSide', 'result', 'createdAt', 'updatedAt'])
+        && request.resource.data.game in ['sah', 'iksoks']
+        && request.resource.data.host == request.auth.uid
+        && request.resource.data.hostName == myName()
+        && request.resource.data.guest is string
+        && request.resource.data.guest != request.auth.uid
+        && request.resource.data.guestName is string
+        && request.resource.data.guestName.size() >= 3
+        && request.resource.data.guestName.size() <= 20
+        && get(/databases/$(database)/documents/usernames/$(request.resource.data.guestName.lower())).data.uid == request.resource.data.guest
+        && request.resource.data.players == [request.auth.uid, request.resource.data.guest]
+        && request.resource.data.status == 'invited'
+        && request.resource.data.moves == []
+        && request.resource.data.result == ''
+        && request.resource.data.turnUid in request.resource.data.players
+        && request.resource.data.hostSide in ['w', 'b', 'X', 'O']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if signedIn() && request.auth.uid in resource.data.players
+        && request.resource.data.updatedAt == request.time
+        && (
+          // gost prihvata ili odbija poziv
+          (resource.data.status == 'invited' && request.auth.uid == resource.data.guest
+            && onlyChanges(['status', 'updatedAt'])
+            && request.resource.data.status in ['active', 'declined'])
+          // domaćin povlači poziv
+          || (resource.data.status == 'invited' && request.auth.uid == resource.data.host
+            && onlyChanges(['status', 'updatedAt'])
+            && request.resource.data.status == 'cancelled')
+          // potez: samo igrač koji je na redu, tačno jedan potez više
+          || (resource.data.status == 'active' && resource.data.turnUid == request.auth.uid
+            && onlyChanges(['moves', 'status', 'turnUid', 'result', 'updatedAt'])
+            && request.resource.data.moves is list
+            && request.resource.data.moves.size() == resource.data.moves.size() + 1
+            && request.resource.data.turnUid in resource.data.players
+            && (
+              (request.resource.data.status == 'active' && request.resource.data.result == ''
+                && request.resource.data.turnUid != request.auth.uid)
+              || (request.resource.data.status == 'done' && request.resource.data.result in ['host', 'guest', 'draw'])
+            ))
+          // predaja: igrač priznaje poraz, pobednik je protivnik
+          || (resource.data.status == 'active'
+            && onlyChanges(['status', 'result', 'updatedAt'])
+            && request.resource.data.status == 'done'
+            && ((request.auth.uid == resource.data.host && request.resource.data.result == 'guest')
+              || (request.auth.uid == resource.data.guest && request.resource.data.result == 'host')))
+        );
+
+      // Uklanjanje je moguće kad partija nije u toku
+      allow delete: if signedIn() && request.auth.uid in resource.data.players && resource.data.status != 'active';
     }
 
     match /reports/{reportId} {
