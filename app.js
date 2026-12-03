@@ -37,6 +37,7 @@ const state = {
   matches: [],
   chats: [],
   friends: [], // [{ id, name }] moji prijatelji, po abecedi
+  blocks: [], // [{ id, name }] blokirani korisnici
   staff: new Set(),
 };
 
@@ -52,6 +53,7 @@ let unsubChats = null;
 let chatSeen = null; // zadnje poznato vreme poslednje poruke po četu (za obaveštenje o novoj poruci)
 const chatListeners = new Set();
 let unsubFriends = null;
+let unsubBlocks = null;
 const friendListeners = new Set();
 let unsubStaff = null;
 let notifSeen = null; // ID-evi notifikacija koje su već stigle (da se za nove pokaže poruka)
@@ -226,6 +228,7 @@ function parseRoute() {
     case "prijave": return { name: "reports" };
     case "igre": return { name: "games", game: parts[1] || "", match: parts[2] || "" };
     case "cet": return { name: "chat", chat: parts[1] || "" };
+    case "ljudi": return { name: "people" };
     default: return { name: "feed", community: "" };
   }
 }
@@ -236,7 +239,7 @@ const gamesPending = () => {
   return me ? state.matches.filter((m) => (m.status === "invited" && m.guest === me) || (m.status === "active" && m.turnUid === me)).length : 0;
 };
 
-const chatsUnread = () => chatUnread(state.chats, state.user);
+const chatsUnread = () => chatUnread(state.chats, state.user, state.blocks);
 
 const readingAllowed = () => !settings.requireLoginToRead || Boolean(state.user);
 
@@ -331,6 +334,8 @@ function syncUserSubs() {
   chatSeen = null;
   if (unsubFriends) { unsubFriends(); unsubFriends = null; }
   state.friends = [];
+  if (unsubBlocks) { unsubBlocks(); unsubBlocks = null; }
+  state.blocks = [];
   const cr = $("#main .chat-root");
   if (cr) delete cr.dataset.mounted;
   // Prijava ili odjava menja šta igre smeju da prikažu: ponovo ih pokreni pri sledećem iscrtavanju.
@@ -342,11 +347,19 @@ function syncUserSubs() {
       friendListeners.forEach((fn) => fn());
       if (state.route.name === "user") renderData();
     });
+    unsubBlocks = backend.subscribeBlocks(state.user.uid, (list) => {
+      state.blocks = list;
+      friendListeners.forEach((fn) => fn());
+      chatListeners.forEach((fn) => fn());
+      renderSidebar();
+      renderBottomNav();
+      renderData();
+    });
     unsubChats = backend.subscribeChats(state.user.uid, (list) => {
       const me = state.user && state.user.username;
       if (chatSeen) {
         const viewing = state.route.name === "chat" ? state.route.chat : "";
-        const fresh = list.find((c) => c.lastBy && c.lastBy !== me && c.id !== viewing && c.lastAt > (chatSeen.get(c.id) || 0));
+        const fresh = list.find((c) => c.lastBy && c.lastBy !== me && !isBlocked(c.lastBy) && c.id !== viewing && c.lastAt > (chatSeen.get(c.id) || 0));
         if (fresh) toast(`${fresh.lastBy}: ${fresh.lastText.slice(0, 40)}`);
       }
       chatSeen = new Map(list.map((c) => [c.id, c.lastAt]));
@@ -434,6 +447,7 @@ function render() {
       case "reports": html = reportsView(); break;
       case "games": html = gamesView(); break;
       case "chat": html = chatView(); break;
+      case "people": html = peopleView(); break;
       default: html = feedView();
     }
   }
@@ -482,6 +496,7 @@ function updateTitle() {
   else if (r.name === "user") t = `${r.username} | Glas`;
   else if (r.name === "reports") t = "Prijave | Glas";
   else if (r.name === "chat") t = "Četovi | Glas";
+  else if (r.name === "people") t = "Ljudi | Glas";
   else if (r.name === "games") t = `${gameName(r.game) || "Igre"} | Glas`;
   const u = unreadCount();
   document.title = u ? `(${u}) ${t}` : t;
@@ -544,6 +559,7 @@ function renderSidebar() {
     <ul>
       <li><a class="side-link" href="#/cet"${cur(r.name === "chat")}>${emo({ emoji: "💬", color: "#2FB4FF" })}Četovi${chatsUnread() ? `<span class="count">${chatsUnread()}</span>` : ""}</a></li>
       <li><a class="side-link" href="#/igre"${cur(r.name === "games")}>${emo({ emoji: "🎮", color: "#6D4AFF" })}Igre${gamesPending() ? `<span class="count">${gamesPending()}</span>` : ""}</a></li>
+      <li><a class="side-link" href="#/ljudi"${cur(r.name === "people")}>${emo({ emoji: "🔎", color: "#22C39A" })}Ljudi</a></li>
     </ul>
     ${newForumButton()}`;
 }
@@ -581,13 +597,18 @@ function renderBottomNav() {
 
 function renderBanner() {
   const el = $("#banner");
+  let html = "";
   if (backend.initError) {
-    el.innerHTML = `<div class="banner error"><strong>Firebase nije mogao da se učita.</strong> Proveri internet vezu i firebase-config.js. Zasad se prikazuje demo režim: teme se čuvaju samo u ovom pregledaču.</div>`;
+    html = `<div class="banner error"><strong>Firebase nije mogao da se učita.</strong> Proveri internet vezu i firebase-config.js. Zasad se prikazuje demo režim: teme se čuvaju samo u ovom pregledaču.</div>`;
   } else if (backend.mode === "demo") {
-    el.innerHTML = `<div class="banner"><strong>Demo režim.</strong> Teme se čuvaju samo u ovom pregledaču. Da Glas bude zajednički za sve, popuni firebase-config.js (uputstvo je u README.md).</div>`;
-  } else {
-    el.innerHTML = "";
+    html = `<div class="banner"><strong>Demo režim.</strong> Teme se čuvaju samo u ovom pregledaču. Da Glas bude zajednički za sve, popuni firebase-config.js (uputstvo je u README.md).</div>`;
   }
+  if (state.user && state.user.emailVerified === false) {
+    html += `<div class="banner verify"><strong>Potvrdi email adresu da bi mogao da pišeš.</strong> Dok ne potvrdiš, možeš samo da čitaš. Poslali smo link na ${esc(state.user.email || "tvoj email")}, pogledaj i spam.
+      <span class="banner-btns"><button class="btn btn-small" type="button" data-action="verify-resend">Pošalji ponovo</button>
+      <button class="btn btn-small btn-primary" type="button" data-action="verify-check">Potvrdio sam</button></span></div>`;
+  }
+  el.innerHTML = html;
 }
 
 /* ---------- Pogledi ---------- */
@@ -617,6 +638,75 @@ function gamesView() {
   return null;
 }
 
+// Pretraga korisnika ima polje za kucanje, pa se ne iscrtava iznova pri svakoj izmeni podataka.
+function peopleView() {
+  const main = $("#main");
+  const old = main.querySelector(".people-root");
+  if (old && old.dataset.mounted === "1") return null;
+  main.innerHTML = `<div class="people-root"><div class="g-wrap">
+    <h1 class="g-title"><span aria-hidden="true">🔎</span> Ljudi</h1>
+    <p class="g-sub">Upiši početak korisničkog imena. Odavde možeš da otvoriš profil, pošalješ poruku ili dodaš prijatelja.</p>
+    <form class="g-invite" autocomplete="off">
+      <input name="q" type="search" placeholder="Korisničko ime" maxlength="21" aria-label="Pretraga korisnika" autocapitalize="off" spellcheck="false">
+      <button type="submit" class="btn btn-primary">Traži</button>
+    </form>
+    <ul class="p-list" aria-live="polite"></ul></div></div>`;
+  const root = main.querySelector(".people-root");
+  root.dataset.mounted = "1";
+  const form = root.querySelector("form");
+  const input = form.elements.q;
+  const ul = root.querySelector(".p-list");
+  let results = null;
+  let msg = "";
+  let seq = 0;
+  let timer = null;
+
+  const row = (r) => {
+    let btns = "";
+    if (state.user) {
+      btns = isBlocked(r.name)
+        ? `<span class="g-note">blokiran</span><button class="btn btn-small" type="button" data-action="unblock-user" data-id="${esc(r.name)}">Odblokiraj</button>`
+        : `<button class="btn btn-small" type="button" data-action="message-user" data-id="${esc(r.name)}">Poruka</button>${isFriend(r.name)
+          ? `<button class="btn btn-small" type="button" data-action="remove-friend" data-id="${esc(r.name)}">Ukloni</button>`
+          : `<button class="btn btn-small btn-primary" type="button" data-action="add-friend" data-id="${esc(r.name)}">Dodaj</button>`}`;
+    }
+    return `<li class="p-row">${avatar(r.name)}<a class="p-name" href="#/u/${enc(r.name)}">${esc(r.name)}</a>${staffMark(r.name)}<span class="p-btns">${btns}</span></li>`;
+  };
+
+  function draw() {
+    if (!root.isConnected) { friendListeners.delete(draw); return; }
+    if (msg) { ul.innerHTML = `<li class="g-note">${esc(msg)}</li>`; return; }
+    if (results === null) { ul.innerHTML = ""; return; }
+    const me = state.user && state.user.username.toLowerCase();
+    const list = results.filter((r) => r.id !== me);
+    ul.innerHTML = list.length ? list.map(row).join("") : `<li class="g-note">Nema korisnika sa tim imenom.</li>`;
+  }
+
+  async function search() {
+    const q = input.value.trim().replace(/^@/, "");
+    const mine = ++seq;
+    if (!q) { results = null; msg = ""; draw(); return; }
+    if (q.length < 2) { results = null; msg = "Upiši bar 2 slova."; draw(); return; }
+    try {
+      const r = await backend.searchUsers(q);
+      if (mine !== seq) return;
+      msg = ""; results = r; draw();
+      const todo = r.map((x) => x.id).filter((n) => !(n in photos));
+      if (todo.length) {
+        backend.loadPhotos(todo).then((map) => { todo.forEach((n) => { photos[n] = map[n] || ""; }); draw(); }, () => {});
+      }
+    } catch (e) {
+      if (mine === seq) { results = null; msg = e.message || "Pretraga nije uspela."; draw(); }
+    }
+  }
+
+  input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  form.addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(timer); search(); });
+  friendListeners.add(draw);
+  input.focus();
+  return null;
+}
+
 // Četovi imaju polje za pisanje i sopstvenu pretplatu, pa se ne iscrtavaju iznova pri svakoj izmeni podataka.
 function chatView() {
   const main = $("#main");
@@ -632,6 +722,7 @@ function chatView() {
     onChats: (fn) => { chatListeners.add(fn); return () => chatListeners.delete(fn); },
     friends: () => state.friends,
     onFriends: (fn) => { friendListeners.add(fn); return () => friendListeners.delete(fn); },
+    blocks: () => state.blocks,
     refresh: () => { renderSidebar(); renderBottomNav(); },
     toast,
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
@@ -684,6 +775,7 @@ function postHead(p) {
       <div class="sub">
         <a class="chip" href="#/f/${esc(c.id)}">${emo(c, "sm")}${esc(c.name)}</a>
         <time datetime="${new Date(p.createdAt).toISOString()}">${ago(p.createdAt)}</time>
+        ${p.editedAt ? `<span class="edited" title="Izmenjeno ${esc(ago(p.editedAt))}">izmenjeno</span>` : ""}
       </div>
     </div>
   </header>`;
@@ -716,6 +808,7 @@ function postFoot(p, full) {
       ? `<span class="pill" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</span>`
       : `<a class="pill" href="#/p/${esc(p.id)}" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</a>`}
     ${canReport(p) ? `<button class="pill ghost" type="button" data-action="report" data-type="post" data-id="${esc(p.id)}">${icon.flag} Prijavi</button>` : ""}
+    ${full && canEdit(p) ? `<button class="pill ghost" type="button" data-action="edit-post" data-id="${esc(p.id)}">✎ Izmeni</button>` : ""}
     ${canDelete(p) ? `<button class="pill ghost danger" type="button" data-action="delete-post" data-id="${esc(p.id)}">${icon.trash} Obriši</button>` : ""}
   </footer>`;
 }
@@ -746,7 +839,7 @@ function feedView() {
   const c = r.community ? getCommunity(r.community) : null;
   const q = state.query.trim().toLowerCase();
 
-  let list = state.posts.filter((p) => !c || p.community === c.id);
+  let list = state.posts.filter((p) => (!c || p.community === c.id) && !isBlocked(p.authorName));
   if (q) list = list.filter((p) => `${p.title} ${p.body} ${p.authorName}`.toLowerCase().includes(q));
   list = sortPosts(list);
 
@@ -776,11 +869,17 @@ function feedView() {
 
 const isFriend = (name) => state.friends.some((f) => f.id === String(name).toLowerCase());
 
+const isBlocked = (name) => state.blocks.some((b) => b.id === String(name || "").toLowerCase());
+
 function friendButtons(name) {
+  if (isBlocked(name)) {
+    return `<button class="btn" type="button" data-action="unblock-user" data-id="${esc(name)}">Odblokiraj</button>`;
+  }
   const msg = `<button class="btn" type="button" data-action="message-user" data-id="${esc(name)}">Pošalji poruku</button>`;
-  return isFriend(name)
-    ? `${msg}<button class="btn" type="button" data-action="remove-friend" data-id="${esc(name)}">Ukloni iz prijatelja</button>`
-    : `${msg}<button class="btn btn-primary" type="button" data-action="add-friend" data-id="${esc(name)}">Dodaj u prijatelje</button>`;
+  const fr = isFriend(name)
+    ? `<button class="btn" type="button" data-action="remove-friend" data-id="${esc(name)}">Ukloni iz prijatelja</button>`
+    : `<button class="btn btn-primary" type="button" data-action="add-friend" data-id="${esc(name)}">Dodaj u prijatelje</button>`;
+  return `${msg}${fr}<button class="btn ghost" type="button" data-action="block-user" data-id="${esc(name)}">Blokiraj</button>`;
 }
 
 function userView() {
@@ -885,7 +984,7 @@ function buildCommentTree() {
 
     let content = "";
     if (!folded) {
-      const actions = c.deleted ? "" : `<div class="c-actions">
+      const actions = c.deleted || isBlocked(c.authorName) ? "" : `<div class="c-actions">
           ${votePill("comments", c.id, c.score, my, true)}
           <button class="pill ghost" type="button" data-action="reply-open" data-id="${esc(c.id)}">${icon.reply} Odgovori</button>
           ${canReport(c) ? `<button class="pill ghost" type="button" data-action="report" data-type="comment" data-id="${esc(c.id)}">${icon.flag} Prijavi</button>` : ""}
@@ -898,7 +997,8 @@ function buildCommentTree() {
             <div class="row"><button class="btn btn-primary" type="submit">Odgovori</button><button class="btn" type="button" data-action="reply-cancel">Otkaži</button></div>
           </form>`
         : "";
-      content = `<div class="c-body prose ${c.deleted ? "removed" : ""}">${c.deleted ? "[obrisano]" : formatBody(c.body)}</div>
+      const hidden = !c.deleted && isBlocked(c.authorName);
+      content = `<div class="c-body prose ${c.deleted || hidden ? "removed" : ""}">${c.deleted ? "[obrisano]" : hidden ? "Komentar blokiranog korisnika je sakriven." : formatBody(c.body)}</div>
         ${actions}${replyForm}
         <div class="children">${kids.map((k) => node(k, depth + 1)).join("")}</div>`;
     }
@@ -1277,11 +1377,34 @@ function forumDialog(edit = null) {
     </form>`);
 }
 
-function confirmDialog({ title, text, action, data }) {
+const canEdit = (item) => Boolean(state.user && state.user.uid === item.authorId);
+
+function editPostDialog(p) {
+  openDialog(`<h2>Izmeni objavu</h2>
+    <p>Forum i slika ostaju isti. Pored objave će pisati da je izmenjena.</p>
+    <form data-form="editpost" data-id="${esc(p.id)}" novalidate>
+      <label class="field"><span>Naslov</span>
+        <input name="title" type="text" maxlength="${LIMITS.title}" value="${esc(p.title)}" required>
+      </label>
+      <label class="field"><span>Tekst</span>
+        <textarea name="body" rows="8" maxlength="${LIMITS.body}">${esc(p.body || "")}</textarea>
+      </label>
+      <label class="field"><span>Link (nije obavezan)</span>
+        <input name="url" type="text" maxlength="${LIMITS.url}" value="${esc(p.url || "")}">
+      </label>
+      <div class="form-error" role="alert"></div>
+      <div class="row">
+        <button class="btn" type="button" data-action="close-dialog">Otkaži</button>
+        <button class="btn btn-primary" type="submit">Sačuvaj</button>
+      </div>
+    </form>`);
+}
+
+function confirmDialog({ title, text, action, data, label = "Obriši" }) {
   openDialog(`<h2>${esc(title)}</h2><p>${esc(text)}</p>
     <div class="row">
       <button class="btn" type="button" data-action="close-dialog">Otkaži</button>
-      <button class="btn btn-danger" type="button" data-action="${action}" ${Object.entries(data || {}).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")}>Obriši</button>
+      <button class="btn btn-danger" type="button" data-action="${action}" ${Object.entries(data || {}).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ")}>${esc(label)}</button>
     </div>`);
 }
 
@@ -1572,6 +1695,41 @@ async function runAction(el) {
         location.hash = `#/cet/${cid}`;
       } catch (e) { toast(e.message); }
       return;
+    case "block-user":
+      return confirmDialog({
+        title: `Blokirati ${id}?`,
+        text: "Neće moći da ti piše ni da te poziva u igru, a njegove objave i komentari biće sakriveni kod tebe. Možeš da ga odblokiraš kad god hoćeš.",
+        action: "do-block-user", data: { id }, label: "Blokiraj",
+      });
+    case "do-block-user":
+      try {
+        await backend.blockUser(id, state.blocks.length);
+        closeDialog();
+        toast(`${id} je blokiran`);
+      } catch (e) { closeDialog(); toast(e.message); }
+      return;
+    case "unblock-user":
+      try {
+        await backend.unblockUser(id);
+        toast(`${id} je odblokiran`);
+      } catch (e) { toast(e.message); }
+      return;
+    case "verify-resend":
+      try {
+        await backend.sendVerification();
+        toast("Poslali smo novi link. Proveri i spam.");
+      } catch (e) { toast(e.message); }
+      return;
+    case "verify-check":
+      try {
+        toast(await backend.refreshVerification() ? "Email je potvrđen. Hvala!" : "Još nije potvrđeno. Otvori link iz mejla, pa probaj ponovo.");
+      } catch (e) { toast(e.message); }
+      return;
+    case "edit-post": {
+      const p = state.post && state.post.id === id ? state.post : state.posts.find((x) => x.id === id);
+      if (p && canEdit(p)) editPostDialog(p);
+      return;
+    }
     case "dismiss-report":
       try {
         await backend.dismissReport(el.dataset.report);
@@ -1605,6 +1763,15 @@ async function submitForm(form) {
         });
         closeDialog();
         toast("Nalog je napravljen");
+        break;
+      case "editpost":
+        await backend.updatePost(form.dataset.id, {
+          title: String(fd.get("title")),
+          body: String(fd.get("body")),
+          url: String(fd.get("url")),
+        });
+        closeDialog();
+        toast("Izmena je sačuvana");
         break;
       case "forum": {
         if (fd.get("id")) {
@@ -1776,6 +1943,7 @@ async function init() {
   backend.onAuth((user) => {
     state.user = user;
     state.authReady = true;
+    renderBanner();
     syncUserSubs();
     syncPostsSub();
     // Nakon prijave ponovo pokreni pretplate vezane za rutu (npr. kad je čitanje dozvoljeno samo prijavljenima).

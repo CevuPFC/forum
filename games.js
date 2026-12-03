@@ -1,5 +1,5 @@
 // Mini igre za Glas: šah (protiv računara), zmijice, Block Blast i iks-oks.
-// Sve radi u pregledaču, bez servera. Rezultati se čuvaju samo na ovom uređaju (localStorage).
+// Igre protiv računara rade u pregledaču. Rekordi se čuvaju na ovom uređaju (localStorage), a za zmijice i Block Blast najbolji rezultati idu i u zajedničku tabelu.
 import { Position, toSan, chooseMove, gameStatus, colorOf, sqName } from "./chess-engine.js";
 
 export const GAME_LIST = [
@@ -60,7 +60,67 @@ export function mountGames(root, game, ctx = {}) {
     <h1 class="g-title"><span aria-hidden="true">${g.emoji}</span> ${g.name}</h1>
     <div class="g-box"></div></div>`;
   const box = root.querySelector(".g-box");
-  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, iksoks: mountTtt })[game](box);
+  const board = BOARD_GAMES.includes(game) ? mountBoard(root.querySelector(".g-wrap"), ctx, game) : null;
+  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, iksoks: mountTtt })[game](box, board);
+}
+
+/* --------------------------- tabela rezultata --------------------------- */
+
+const BOARD_GAMES = ["zmijice", "blast"];
+const LOCAL_BEST = { zmijice: "snake", blast: "blast" };
+
+// Prikazuje deset najboljih rezultata za igru. Vraća { submit(rezultat) } za slanje novog rekorda.
+function mountBoard(wrap, ctx, game) {
+  const sec = document.createElement("section");
+  sec.className = "g-top";
+  sec.setAttribute("aria-label", "Najbolji rezultati");
+  sec.innerHTML = `<h2>Najbolji rezultati</h2>
+    <ol class="g-top-list"><li class="g-note">Učitavam…</li></ol>
+    <p class="g-note g-top-note"></p>`;
+  wrap.appendChild(sec);
+  const list = sec.querySelector(".g-top-list");
+  const note = sec.querySelector(".g-top-note");
+  const user = ctx && ctx.user ? ctx.user() : null;
+  const backend = ctx && ctx.backend;
+  let rows = [];
+  let alive = true;
+  onCleanup(() => { alive = false; });
+
+  function draw() {
+    list.innerHTML = rows.length
+      ? rows.map((r, i) => `<li class="${user && user.username.toLowerCase() === r.id ? "me" : ""}">
+          <span class="g-top-rank">${i + 1}</span>
+          <a class="g-top-name" href="#/u/${encodeURIComponent(r.name)}">${escHtml(r.name)}</a>
+          <b>${r.score}</b>
+          ${user && user.isAdmin ? `<button type="button" class="btn btn-small ghost" data-rm="${escHtml(r.id)}" aria-label="Ukloni rezultat korisnika ${escHtml(r.name)}">Ukloni</button>` : ""}
+        </li>`).join("")
+      : `<li class="g-note">Još nema rezultata. Budi prvi!</li>`;
+    note.textContent = backend ? (user ? "" : "Prijavi se da upišeš svoj rezultat u tabelu.") : "";
+  }
+
+  async function refresh() {
+    if (!backend) { rows = []; draw(); return; }
+    try { rows = await backend.loadScores(game); } catch { rows = []; }
+    if (alive) draw();
+  }
+
+  async function submit(score) {
+    if (!backend || !user) return;
+    try { if (await backend.submitScore(game, score)) refresh(); } catch { /* tabela nije obavezna */ }
+  }
+
+  sec.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rm]");
+    if (!b || !backend) return;
+    b.disabled = true;
+    backend.removeScore(game, b.dataset.rm).then(refresh).catch((err) => ctx.toast && ctx.toast(err.message || "Nije uspelo."));
+  });
+
+  refresh();
+  // Rekord koji već postoji na ovom uređaju upiši u tabelu (ako je bolji od onog u tabeli).
+  const local = load()[LOCAL_BEST[game]] || 0;
+  if (user && local > 0) submit(local);
+  return { submit };
 }
 
 function hub(root, ctx) {
@@ -528,7 +588,7 @@ function mountTttOnline(box, { ctx, user }) {
 
 /* -------------------------------- zmijice -------------------------------- */
 
-function mountSnake(box) {
+function mountSnake(box, board) {
   const N = 20;
   const CELL = 20;
   let best = load().snake || 0;
@@ -620,6 +680,7 @@ function mountSnake(box) {
       best = score;
       update((o) => { o.snake = best; });
       out("best").textContent = String(best);
+      if (board) board.submit(best);
     }
     draw();
     showOverlay();
@@ -748,7 +809,7 @@ const SHAPES = [
   [[0, 1, 1], [1, 1, 0]], [[1, 1, 0], [0, 1, 1]], [[1, 0], [1, 1], [0, 1]], [[0, 1], [1, 1], [1, 0]],
 ];
 
-function mountBlast(box) {
+function mountBlast(box, board) {
   const SIZE = 8;
   let best = load().blast || 0;
   let grid, pieces, score, combo, over, sel;
@@ -852,6 +913,7 @@ function mountBlast(box) {
       best = score;
       update((o) => { o.blast = best; });
       out("best").textContent = String(best);
+      if (board) board.submit(best);
     }
     overlay.hidden = false;
     overlay.innerHTML = `<p>Nema više mesta.<br>Rezultat: ${score}</p><button type="button" class="btn" data-act="new">Igraj ponovo</button>`;

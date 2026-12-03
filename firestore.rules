@@ -4,7 +4,7 @@ rules_version = '2';
 // Firebase konzola > Firestore Database > Rules > nalepi ceo fajl > Publish.
 //
 // Šta pravila obezbeđuju:
-//  - samo prijavljen učenik može da piše objave, komentare i da glasa
+//  - samo prijavljen učenik sa potvrđenom email adresom može da piše objave, komentare, poruke i da glasa
 //  - niko ne može da se predstavi tuđim imenom
 //  - ocenu (score) je moguće promeniti samo zajedno sa sopstvenim glasom, pa svako ima najviše jedan glas
 //  - brisati mogu autor i administratori; administrator je onaj čiji UID postoji u kolekciji "admins"
@@ -15,6 +15,8 @@ rules_version = '2';
 //  - baner na profilu (kolekcija "banners") menja samo vlasnik naloga
 //  - profilnu sliku (kolekcija "profiles") menja samo vlasnik naloga; brisati je može i administrator
 //  - prijatelji (users/{uid}/friends): lična lista imena, vidi je i menja samo vlasnik
+//  - blokirani korisnici (users/{uid}/blocks): lična lista; blokirani ne može da ti piše ni da te poziva u igru
+//  - tabela rezultata (scores/{igra}/players/{ime}): svako upisuje samo svoj najbolji rezultat, može samo da se poveća
 //  - online igre (kolekcija "matches"): vide ih samo dva igrača; potez sme da odigra samo igrač koji je na redu
 //  - četovi (kolekcija "chats"): vide ih samo članovi; svaka poruka ima rok od 7 dana, posle čega je briše aplikacija
 
@@ -31,6 +33,21 @@ service cloud.firestore {
 
     function myName() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username;
+    }
+
+    function myLower() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower;
+    }
+
+    // Da li je korisnik "uid" blokirao korisnika čije je ime (malim slovima) "lower"
+    function blockedBy(uid, lower) {
+      return exists(/databases/$(database)/documents/users/$(uid)/blocks/$(lower));
+    }
+
+    // Potvrda email adrese je obavezna za pisanje (objave, komentari, poruke, pozivi u igru, glasovi, forumi, rezultati).
+    // Nepotvrđen nalog može samo da čita. Ako ikad želiš da je isključiš, zameni telo funkcije sa: return true;
+    function emailOk() {
+      return signedIn() && request.auth.token.email_verified == true;
     }
 
     function onlyChanges(keys) {
@@ -88,7 +105,7 @@ service cloud.firestore {
     // Forumi koje prave korisnici. ID dokumenta je adresa foruma (npr. "anime").
     match /forums/{fid} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && fid.matches('^[a-z0-9-]{2,24}$')
         && (!builtinForum(fid) || isAdmin())
         && request.resource.data.keys().hasOnly(['name', 'desc', 'emoji', 'color', 'adminOnly', 'createdBy', 'createdAt'])
@@ -149,13 +166,22 @@ service cloud.firestore {
     }
 
     // Rezervacija korisničkog imena (jedinstveno, bez obzira na velika i mala slova)
+    // Polje "name" čuva pravilno pisanje imena (velika i mala slova), za pretragu korisnika.
     match /usernames/{name} {
       allow read: if true;
       allow create: if signedIn()
         && name.matches('^[a-z0-9_.]{3,20}$')
-        && request.resource.data.keys().hasOnly(['uid'])
-        && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
+        && request.resource.data.keys().hasOnly(['uid', 'name'])
+        && request.resource.data.uid == request.auth.uid
+        && (!('name' in request.resource.data)
+            || (request.resource.data.name is string && request.resource.data.name.lower() == name));
+      // vlasnik može samo da dopuni polje "name" (za starije naloge)
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && onlyChanges(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.lower() == name
+        && request.resource.data.name == myName();
+      allow delete: if false;
     }
 
     match /users/{uid} {
@@ -173,7 +199,7 @@ service cloud.firestore {
       // ili komentara), a čita, označava kao pročitane i briše ih samo vlasnik.
       match /notifications/{nid} {
         allow read: if signedIn() && request.auth.uid == uid;
-        allow create: if signedIn() && request.auth.uid != uid
+        allow create: if signedIn() && emailOk() && request.auth.uid != uid
           && request.resource.data.keys().hasOnly(['type', 'fromName', 'postId', 'postTitle', 'commentId', 'createdAt', 'read'])
           && request.resource.data.type in ['comment', 'reply']
           && request.resource.data.fromName == myName()
@@ -192,7 +218,7 @@ service cloud.firestore {
       // Moji glasovi: users/{uid}/votes/{id}
       match /votes/{id} {
         allow read: if signedIn() && request.auth.uid == uid;
-        allow create, update: if signedIn() && request.auth.uid == uid
+        allow create, update: if signedIn() && emailOk() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['value'])
           && request.resource.data.value in [-1, 0, 1];
         allow delete: if false;
@@ -212,13 +238,29 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if signedIn() && request.auth.uid == uid;
       }
+
+      // Blokirani korisnici: users/{uid}/blocks/{ime malim slovima}. Lična lista, vidi je i menja samo vlasnik.
+      // Pravila za poruke i pozive u igru proveravaju da li je primalac blokirao pošiljaoca (funkcija blockedBy).
+      match /blocks/{bid} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && bid.matches('^[a-z0-9_.]{3,20}$')
+          && bid != get(/databases/$(database)/documents/users/$(uid)).data.usernameLower
+          && exists(/databases/$(database)/documents/usernames/$(bid))
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.lower() == bid
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
     }
 
     match /posts/{postId} {
       // Za zatvoren forum (samo prijavljeni čitaju) promeni u: allow read: if signedIn();
       allow read: if true;
 
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
              ['title', 'body', 'url', 'community', 'authorId', 'authorName', 'createdAt', 'score', 'commentCount', 'imageId'])
         && request.resource.data.authorId == request.auth.uid
@@ -242,6 +284,18 @@ service cloud.firestore {
         (onlyChanges(['score']) && scoreMatchesVote(postId))
         || (onlyChanges(['commentCount'])
             && request.resource.data.commentCount == resource.data.commentCount + 1)
+        // izmenu naslova, teksta i linka može samo autor objave
+        || (resource.data.authorId == request.auth.uid
+            && onlyChanges(['title', 'body', 'url', 'editedAt'])
+            && request.resource.data.title is string
+            && request.resource.data.title.size() >= 3
+            && request.resource.data.title.size() <= 150
+            && request.resource.data.body is string
+            && request.resource.data.body.size() <= 5000
+            && request.resource.data.url is string
+            && request.resource.data.url.size() <= 500
+            && (request.resource.data.url == '' || request.resource.data.url.matches('^https?://.+'))
+            && request.resource.data.editedAt == request.time)
       );
 
       allow delete: if signedIn() && (resource.data.authorId == request.auth.uid || isAdmin());
@@ -251,7 +305,7 @@ service cloud.firestore {
       // Za zatvoren forum promeni u: allow read: if signedIn();
       allow read: if true;
 
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
              ['postId', 'parentId', 'body', 'authorId', 'authorName', 'createdAt', 'score', 'deleted'])
         && request.resource.data.authorId == request.auth.uid
@@ -283,7 +337,7 @@ service cloud.firestore {
     match /matches/{mid} {
       allow read: if signedIn() && request.auth.uid in resource.data.players;
 
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
              ['game', 'host', 'hostName', 'guest', 'guestName', 'players', 'status', 'moves', 'turnUid', 'hostSide', 'result', 'createdAt', 'updatedAt'])
         && request.resource.data.game in ['sah', 'iksoks']
@@ -295,6 +349,7 @@ service cloud.firestore {
         && request.resource.data.guestName.size() >= 3
         && request.resource.data.guestName.size() <= 20
         && get(/databases/$(database)/documents/usernames/$(request.resource.data.guestName.lower())).data.uid == request.resource.data.guest
+        && !blockedBy(request.resource.data.guest, myLower())
         && request.resource.data.players == [request.auth.uid, request.resource.data.guest]
         && request.resource.data.status == 'invited'
         && request.resource.data.moves == []
@@ -347,7 +402,7 @@ service cloud.firestore {
     match /chats/{cid} {
       allow read: if signedIn() && (resource == null || request.auth.uid in resource.data.members);
 
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
              ['type', 'name', 'members', 'memberNames', 'createdBy', 'createdAt', 'lastAt', 'lastBy', 'lastText'])
         && request.resource.data.createdBy == request.auth.uid
@@ -363,6 +418,8 @@ service cloud.firestore {
             && request.resource.data.members.size() == 2
             && request.resource.data.members[0] < request.resource.data.members[1]
             && cid == 'dm_' + request.resource.data.members[0] + '_' + request.resource.data.members[1]
+            && !blockedBy(request.auth.uid == request.resource.data.members[0]
+                 ? request.resource.data.members[1] : request.resource.data.members[0], myLower())
             && (
               (request.resource.data.members[0] == request.auth.uid
                 && request.resource.data.memberNames[0] == myName()
@@ -396,6 +453,7 @@ service cloud.firestore {
             && request.resource.data.members.hasAll(resource.data.members)
             && request.resource.data.memberNames.size() == request.resource.data.members.size()
             && request.resource.data.memberNames.hasAll(resource.data.memberNames)
+            && !blockedBy(request.resource.data.members[request.resource.data.members.size() - 1], myLower())
             && get(/databases/$(database)/documents/usernames/$(request.resource.data.memberNames[request.resource.data.memberNames.size() - 1].lower())).data.uid
                == request.resource.data.members[request.resource.data.members.size() - 1])
           // napuštanje grupe
@@ -411,9 +469,16 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.members == [request.auth.uid];
     }
 
+    // U privatnoj poruci: da li je drugi učesnik blokirao mene
+    function dmBlocked(cid) {
+      let c = get(/databases/$(database)/documents/chats/$(cid)).data;
+      return c.type == 'dm'
+        && blockedBy(c.members[0] == request.auth.uid ? c.members[1] : c.members[0], myLower());
+    }
+
     match /chats/{cid}/messages/{mid} {
       allow read: if chatMember(cid);
-      allow create: if chatMember(cid)
+      allow create: if chatMember(cid) && emailOk() && !dmBlocked(cid)
         && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt', 'expiresAt'])
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.authorName == myName()
@@ -428,8 +493,29 @@ service cloud.firestore {
       allow delete: if chatMember(cid) && (resource.data.authorId == request.auth.uid || resource.data.expiresAt <= request.time);
     }
 
+    // Tabela rezultata: scores/{igra}/players/{ime malim slovima}. Svako ima jedan unos po igri i rezultat samo raste.
+    // Rezultat se računa u aplikaciji, pa ga ko hoće može lažirati; zato moderator može da ukloni unos.
+    function validScore(game, name) {
+      return signedIn() && emailOk() && game in ['zmijice', 'blast']
+        && get(/databases/$(database)/documents/usernames/$(name)).data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['name', 'score', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.lower() == name
+        && request.resource.data.score is int
+        && request.resource.data.score >= 1
+        && request.resource.data.score <= (game == 'zmijice' ? 400 : 100000)
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /scores/{game}/players/{name} {
+      allow read: if true;
+      allow create: if validScore(game, name);
+      allow update: if validScore(game, name) && request.resource.data.score > resource.data.score;
+      allow delete: if isAdmin();
+    }
+
     match /reports/{reportId} {
-      allow create: if signedIn()
+      allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
              ['targetType', 'targetId', 'postId', 'reason', 'snippet', 'reporterId', 'createdAt'])
         && request.resource.data.reporterId == request.auth.uid

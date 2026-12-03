@@ -24,6 +24,11 @@
 //  loadPhotos(imena) -> {ime: dataUrl|""}, setPhoto(dataUrl), removePhoto(ime)   (profilne slike)
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
 //  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
+//  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
+//  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast)
+//  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
+//  subscribeBlocks(uid, cb), blockUser(ime, trenutniBroj), unblockUser(ime)   (blokirani korisnici, najviše BLOCKS_MAX)
+//  updatePost(id, {title,body,url})                     (izmena objave, samo autor)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 //  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
@@ -212,6 +217,27 @@ function checkGroupName(name) {
 const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
 
 export const FRIENDS_MAX = 100;
+export const BLOCKS_MAX = 200;
+export const SCORE_GAMES = ["zmijice", "blast"];
+const scoreMax = (g) => (g === "zmijice" ? 400 : 100000);
+const BLOCKED_MSG = "Ne može: korisnik te je možda blokirao, ili najnovija pravila nisu objavljena u Firebase konzoli.";
+
+function validatePostEdit({ title, body, url }) {
+  const t = (title || "").trim();
+  if (t.length < 3) throw fail("Naslov mora imati bar 3 znaka.");
+  if (t.length > LIMITS.title) throw fail(`Naslov može imati najviše ${LIMITS.title} znakova.`);
+  if ((body || "").length > LIMITS.body) throw fail(`Tekst može imati najviše ${LIMITS.body} znakova.`);
+  const u = (url || "").trim();
+  if (u && !/^https?:\/\/.+/i.test(u)) throw fail("Link mora da počinje sa http:// ili https://");
+  if (u.length > LIMITS.url) throw fail("Link je predug.");
+  return { title: t, body: (body || "").trim(), url: u };
+}
+
+const searchKey = (text) => {
+  const q = String(text || "").trim().toLowerCase().replace(/^@/, "");
+  return /^[a-z0-9_.]{2,20}$/.test(q) ? q : "";
+};
+
 const sortFriends = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name, "sr", { sensitivity: "base" }));
 
 function validateRegistration({ username, email, password }) {
@@ -236,14 +262,14 @@ async function createFirebaseBackend(config) {
   const db = fs.getFirestore(app);
   const {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
-    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp,
+    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId,
   } = fs;
 
   const toMs = (v) =>
     v && typeof v.toMillis === "function" ? v.toMillis() : typeof v === "number" ? v : Date.now();
   const mapDoc = (d) => {
     const x = d.data({ serverTimestamps: "estimate" });
-    return { ...x, id: d.id, createdAt: toMs(x.createdAt) };
+    return { ...x, id: d.id, createdAt: toMs(x.createdAt), ...(x.editedAt ? { editedAt: toMs(x.editedAt) } : {}) };
   };
 
   let profile = null;
@@ -255,9 +281,21 @@ async function createFirebaseBackend(config) {
   async function claimUsername(uid, username) {
     const lower = username.toLowerCase();
     const batch = writeBatch(db);
-    batch.set(doc(db, "usernames", lower), { uid });
+    batch.set(doc(db, "usernames", lower), { uid, name: username });
     batch.set(doc(db, "users", uid), { username, usernameLower: lower, createdAt: serverTimestamp() });
     await batch.commit();
+  }
+
+  // Stariji nalozi nemaju zapamćeno ispravno pisanje imena (velika i mala slova) u "usernames". Dopuni jednom po uređaju.
+  async function healUsername(uid, username) {
+    const flag = "glas.namefix." + uid;
+    try {
+      if (localStorage.getItem(flag)) return;
+      const ref = doc(db, "usernames", username.toLowerCase());
+      const s = await getDoc(ref);
+      if (s.exists() && s.data().name !== username) await updateDoc(ref, { name: username });
+      localStorage.setItem(flag, "1");
+    } catch (_) { /* pokušaće ponovo sledeći put */ }
   }
 
   async function loadProfile(user) {
@@ -270,7 +308,8 @@ async function createFirebaseBackend(config) {
       const username = u.data().username;
       // Moderator upisuje svoje ime u svoj dokument u "admins", da bi svi videli bedž pored njegovog imena.
       if (isAdmin && a.data().username !== username) updateDoc(doc(db, "admins", user.uid), { username }).catch(() => {});
-      return { uid: user.uid, username, isAdmin };
+      healUsername(user.uid, username);
+      return { uid: user.uid, username, isAdmin, email: user.email || "", emailVerified: Boolean(user.emailVerified) };
     }
     // Nalog postoji, a profil nije napravljen (npr. prekinuta registracija). Napravi ga automatski.
     const base = (user.email || "ucenik").split("@")[0].replace(/[^A-Za-z0-9_.]/g, "").slice(0, 14) || "ucenik";
@@ -307,6 +346,14 @@ async function createFirebaseBackend(config) {
     return profile;
   };
 
+  // Dok email nije potvrđen, nalog može samo da čita. Pravila u firestore.rules to proveravaju i na serveru (emailOk).
+  const needVerified = () => {
+    const me = need();
+    if (me.emailVerified === false)
+      throw fail("Potvrdi email adresu da bi mogao da pišeš. Poslali smo ti link na mejl (proveri i spam), a dugme „Potvrdio sam“ je u traci na vrhu strane.");
+    return me;
+  };
+
   return {
     mode: "firebase",
 
@@ -330,7 +377,8 @@ async function createFirebaseBackend(config) {
           await cred.user.delete().catch(() => {});
           throw fail("Korisničko ime je zauzeto ili nije dozvoljeno.");
         }
-        profile = { uid: cred.user.uid, username, isAdmin: false };
+        authMod.sendEmailVerification(cred.user).catch(() => {});
+        profile = { uid: cred.user.uid, username, isAdmin: false, email: cred.user.email || email, emailVerified: false };
         authReady = true;
         emitAuth();
       } catch (e) {
@@ -400,7 +448,7 @@ async function createFirebaseBackend(config) {
     },
 
     async createForum(input) {
-      const me = need();
+      const me = needVerified();
       const f = validateForum(input, me.isAdmin);
       try {
         await setDoc(doc(db, "forums", f.id), {
@@ -486,6 +534,135 @@ async function createFirebaseBackend(config) {
       }
     },
 
+    // Potvrda email adrese. Mejl se šalje pri registraciji; ovde se šalje ponovo i proverava da li je potvrđeno.
+    async sendVerification() {
+      need();
+      if (!auth.currentUser) throw fail("Prijavi se da nastaviš.");
+      try {
+        await authMod.sendEmailVerification(auth.currentUser);
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async refreshVerification() {
+      need();
+      const u = auth.currentUser;
+      if (!u) return false;
+      try {
+        await u.reload();
+        await u.getIdToken(true);
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (u.emailVerified && profile && !profile.emailVerified) {
+        profile = { ...profile, emailVerified: true };
+        emitAuth();
+      }
+      return u.emailVerified;
+    },
+
+    // Tabela rezultata: scores/{igra}/players/{ime malim slovima}. Svako ima jedan najbolji rezultat po igri.
+    async loadScores(game) {
+      if (!SCORE_GAMES.includes(game)) return [];
+      try {
+        const s = await getDocs(query(collection(db, "scores", game, "players"), orderBy("score", "desc"), limit(10)));
+        return s.docs.map((d) => ({ id: d.id, name: d.data().name || d.id, score: d.data().score }));
+      } catch (e) {
+        console.error(e);
+        return [];
+      }
+    },
+
+    async submitScore(game, score) {
+      const me = need();
+      const value = Math.floor(Number(score));
+      if (!SCORE_GAMES.includes(game) || !(value >= 1)) return false;
+      const ref = doc(db, "scores", game, "players", me.username.toLowerCase());
+      try {
+        const cur = await getDoc(ref);
+        if (cur.exists() && cur.data().score >= value) return false;
+        await setDoc(ref, { name: me.username, score: Math.min(value, scoreMax(game)), updatedAt: serverTimestamp() });
+        return true;
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+    },
+
+    async removeScore(game, id) {
+      need();
+      try {
+        await deleteDoc(doc(db, "scores", game, "players", String(id)));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Pretraga korisnika po početku imena (ID dokumenta u "usernames" je ime malim slovima)
+    async searchUsers(text) {
+      const q = searchKey(text);
+      if (!q) return [];
+      try {
+        const s = await getDocs(query(collection(db, "usernames"),
+          where(documentId(), ">=", q), where(documentId(), "<=", q + "\uf8ff"), limit(12)));
+        return s.docs.map((d) => ({ id: d.id, name: d.data().name || d.id }));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Blokirani korisnici: users/{uid}/blocks/{ime malim slovima}. Blokirani ne može da ti piše ni da te poziva u igru.
+    subscribeBlocks(uid, cb) {
+      const q = query(collection(db, "users", uid, "blocks"), orderBy("createdAt", "desc"), limit(BLOCKS_MAX));
+      return watch(q, (s) => sortFriends(s.docs.map(mapDoc)), cb, () => {});
+    },
+
+    async blockUser(username, current) {
+      const me = need();
+      const name = checkChatName(me, username);
+      if ((current || 0) >= BLOCKS_MAX) throw fail(`Možeš da blokiraš najviše ${BLOCKS_MAX} korisnika.`);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "usernames", name.toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      if (!snap.exists()) throw fail(`Korisnik „${name}“ ne postoji.`);
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, "users", me.uid, "blocks", name.toLowerCase()), { name: snap.data().name || name, createdAt: serverTimestamp() });
+        batch.delete(doc(db, "users", me.uid, "friends", name.toLowerCase()));
+        await batch.commit();
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Blokiranje nije sačuvano. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+    },
+
+    async unblockUser(username) {
+      const me = need();
+      try {
+        await deleteDoc(doc(db, "users", me.uid, "blocks", String(username).toLowerCase()));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Izmena objave (naslov, tekst, link). Forum i slika se ne menjaju.
+    async updatePost(id, input) {
+      need();
+      const p = validatePostEdit(input);
+      try {
+        await updateDoc(doc(db, "posts", id), { ...p, editedAt: serverTimestamp() });
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Izmena nije sačuvana. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+    },
+
     // Prijatelji: users/{uid}/friends/{ime malim slovima}. Lična lista, druga strana ne mora ništa da prihvati.
     subscribeFriends(uid, cb) {
       const q = query(collection(db, "users", uid, "friends"), orderBy("createdAt", "desc"), limit(FRIENDS_MAX));
@@ -528,7 +705,7 @@ async function createFirebaseBackend(config) {
     },
 
     async inviteToGame({ game, username }) {
-      const me = need();
+      const me = needVerified();
       const name = checkInvite(me, game, username);
       let snap;
       try {
@@ -544,8 +721,7 @@ async function createFirebaseBackend(config) {
         });
         return ref.id;
       } catch (e) {
-        if (e && e.code === "permission-denied")
-          throw fail("Poziv nije poslat. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw friendlyError(e);
       }
     },
@@ -601,7 +777,7 @@ async function createFirebaseBackend(config) {
     },
 
     async openDm(username) {
-      const me = need();
+      const me = needVerified();
       const name = checkChatName(me, username);
       let snap;
       try {
@@ -624,14 +800,14 @@ async function createFirebaseBackend(config) {
           });
         }
       } catch (e) {
-        if (e && e.code === "permission-denied") throw fail("Čet nije otvoren. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw friendlyError(e);
       }
       return id;
     },
 
     async createGroup({ name, usernames }) {
-      const me = need();
+      const me = needVerified();
       const title = checkGroupName(name);
       const names = [...new Set((usernames || []).map((u) => String(u).trim().replace(/^@/, "")).filter(Boolean))];
       names.forEach((n) => checkChatName(me, n));
@@ -654,7 +830,7 @@ async function createFirebaseBackend(config) {
     },
 
     async addGroupMember(cid, username) {
-      const me = need();
+      const me = needVerified();
       const name = checkChatName(me, username);
       let snap;
       try {
@@ -675,6 +851,7 @@ async function createFirebaseBackend(config) {
           tx.update(ref, { members: [...c.members, uid], memberNames: [...c.memberNames, name] });
         });
       } catch (e) {
+        if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw e && e.code ? friendlyError(e) : e;
       }
     },
@@ -706,7 +883,7 @@ async function createFirebaseBackend(config) {
     },
 
     async sendMessage(cid, text) {
-      const me = need();
+      const me = needVerified();
       const t = checkChatText(text);
       if (!t) return;
       try {
@@ -718,6 +895,7 @@ async function createFirebaseBackend(config) {
         batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t.slice(0, 60) });
         await batch.commit();
       } catch (e) {
+        if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw friendlyError(e);
       }
     },
@@ -823,7 +1001,7 @@ async function createFirebaseBackend(config) {
     },
 
     async createPost(input) {
-      const me = need();
+      const me = needVerified();
       const p = validatePost(input, me.isAdmin);
       const image = validateImageData(input.imageData);
       try {
@@ -883,7 +1061,7 @@ async function createFirebaseBackend(config) {
     },
 
     async createComment({ postId, parentId, body, postTitle, notify }) {
-      const me = need();
+      const me = needVerified();
       const text = validateComment(body);
       try {
         const batch = writeBatch(db);
@@ -927,7 +1105,7 @@ async function createFirebaseBackend(config) {
     },
 
     async vote(kind, id, value) {
-      const me = need();
+      const me = needVerified();
       if (![-1, 0, 1].includes(value) || !["posts", "comments"].includes(kind)) return;
       const targetRef = doc(db, kind, id);
       const voteRef = doc(db, "users", me.uid, "votes", id);
@@ -1022,6 +1200,8 @@ function createDemoBackend() {
     if (!m) throw fail("Prijavi se da nastaviš.");
     return m;
   };
+  // Da li je korisnik uid blokirao mene
+  const blockedMe = (uid, m) => ((data.blocks || {})[uid] || []).some((b) => b.id === m.username.toLowerCase());
   const sortedPosts = () => [...data.posts].sort((a, b) => b.createdAt - a.createdAt).slice(0, 300);
 
   return {
@@ -1132,6 +1312,79 @@ function createDemoBackend() {
       save();
     },
 
+    // Potvrda emaila nema smisla u demo režimu
+    async sendVerification() {},
+    async refreshVerification() { return true; },
+
+    // Tabela rezultata (demo): data.scores = { igra: { ime: { id, name, score } } }
+    async loadScores(game) {
+      if (!SCORE_GAMES.includes(game)) return [];
+      return clone(Object.values((data.scores || {})[game] || {}).sort((a, b) => b.score - a.score).slice(0, 10));
+    },
+
+    async submitScore(game, score) {
+      const m = need();
+      const value = Math.floor(Number(score));
+      if (!SCORE_GAMES.includes(game) || !(value >= 1)) return false;
+      data.scores = data.scores || {};
+      const g = (data.scores[game] = data.scores[game] || {});
+      const id = m.username.toLowerCase();
+      if (g[id] && g[id].score >= value) return false;
+      g[id] = { id, name: m.username, score: Math.min(value, scoreMax(game)), updatedAt: Date.now() };
+      save();
+      return true;
+    },
+
+    async removeScore(game, id) {
+      need();
+      if (data.scores && data.scores[game]) { delete data.scores[game][String(id)]; save(); }
+    },
+
+    async searchUsers(text) {
+      const q = searchKey(text);
+      if (!q) return [];
+      return Object.values(data.users).filter((u) => u.username.toLowerCase().startsWith(q))
+        .slice(0, 12).map((u) => ({ id: u.username.toLowerCase(), name: u.username }));
+    },
+
+    // Blokirani (demo): data.blocks = { uid: [{ id, name, createdAt }] }
+    subscribeBlocks(uid, cb) {
+      return sub(() => sortFriends((data.blocks || {})[uid] || []), cb);
+    },
+
+    async blockUser(username, current) {
+      const m = need();
+      const name = checkChatName(m, username);
+      if ((current || 0) >= BLOCKS_MAX) throw fail(`Možeš da blokiraš najviše ${BLOCKS_MAX} korisnika.`);
+      const o = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
+      if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
+      data.blocks = data.blocks || {};
+      const list = (data.blocks[m.uid] = data.blocks[m.uid] || []);
+      const id = o.username.toLowerCase();
+      if (!list.some((b) => b.id === id)) list.push({ id, name: o.username, createdAt: Date.now() });
+      data.friends = data.friends || {};
+      data.friends[m.uid] = (data.friends[m.uid] || []).filter((f) => f.id !== id);
+      save();
+    },
+
+    async unblockUser(username) {
+      const m = need();
+      const id = String(username).toLowerCase();
+      data.blocks = data.blocks || {};
+      data.blocks[m.uid] = (data.blocks[m.uid] || []).filter((b) => b.id !== id);
+      save();
+    },
+
+    async updatePost(id, input) {
+      const m = need();
+      const p = validatePostEdit(input);
+      const post = data.posts.find((x) => x.id === id);
+      if (!post) throw fail("Objava ne postoji.");
+      if (post.authorId !== m.uid) throw fail("Možeš da menjaš samo svoje objave.");
+      Object.assign(post, p, { editedAt: Date.now() });
+      save();
+    },
+
     // Prijatelji (demo): data.friends = { uid: [{ id, name, createdAt }] }
     subscribeFriends(uid, cb) {
       return sub(() => sortFriends((data.friends || {})[uid] || []), cb);
@@ -1170,6 +1423,7 @@ function createDemoBackend() {
       const name = checkInvite(m, game, username);
       const g = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
       if (!g) throw fail(`Korisnik „${name}“ ne postoji.`);
+      if (blockedMe(g.uid, m)) throw fail(BLOCKED_MSG);
       data.matches = data.matches || [];
       const id = newId();
       data.matches.push({ id, ...newMatchFields(m, game, g.uid, g.username), createdAt: Date.now(), updatedAt: Date.now() });
@@ -1223,6 +1477,7 @@ function createDemoBackend() {
       const name = checkChatName(m, username);
       const o = Object.values(data.users).find((u) => u.username.toLowerCase() === name.toLowerCase());
       if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
+      if (blockedMe(o.uid, m)) throw fail(BLOCKED_MSG);
       const id = dmId(m.uid, o.uid);
       data.chats = data.chats || [];
       if (!data.chats.some((c) => c.id === id)) {
@@ -1266,6 +1521,7 @@ function createDemoBackend() {
       if (!o) throw fail(`Korisnik „${name}“ ne postoji.`);
       if (c.members.includes(o.uid)) throw fail("Već je u grupi.");
       if (c.members.length >= 20) throw fail("Grupa je puna (najviše 20 članova).");
+      if (blockedMe(o.uid, m)) throw fail(BLOCKED_MSG);
       c.members.push(o.uid);
       c.memberNames.push(name);
       save();
@@ -1292,6 +1548,7 @@ function createDemoBackend() {
       if (!t) return;
       const c = (data.chats || []).find((x) => x.id === cid && x.members.includes(m.uid));
       if (!c) throw fail("Nemaš pristup ovom četu.");
+      if (c.type === "dm" && c.members.some((u) => u !== m.uid && blockedMe(u, m))) throw fail(BLOCKED_MSG);
       data.chatMsgs = data.chatMsgs || {};
       (data.chatMsgs[cid] = data.chatMsgs[cid] || []).push({
         id: newId(), authorId: m.uid, authorName: m.username, text: t, createdAt: Date.now(), expiresAt: Date.now() + CHAT_DAYS * 864e5,

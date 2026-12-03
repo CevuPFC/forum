@@ -29,21 +29,30 @@ function hideChat(uid, cid) {
 }
 
 // Čet je sakriven dok neko ne pošalje novu poruku. Prazan privatni čet vidi samo onaj ko ga je otvorio.
-export function visibleChats(chats, uid) {
+export function visibleChats(chats, uid, blocks = []) {
   const hidden = read(HIDDEN_KEY)[uid] || {};
+  const blocked = new Set(blocks.map((b) => b.id));
   return chats
     .filter((c) => !(hidden[c.id] && c.lastAt <= hidden[c.id]))
+    .filter((c) => c.type === "group" || !blocked.has(String(dmOther(c, uid)).toLowerCase()))
     .filter((c) => c.type === "group" || c.lastBy || c.createdBy === uid)
     .sort((a, b) => b.lastAt - a.lastAt);
 }
 
-export function chatUnread(chats, user) {
+export function chatUnread(chats, user, blocks = []) {
   if (!user) return 0;
   const seen = read(SEEN_KEY)[user.uid] || {};
-  return visibleChats(chats, user.uid).filter((c) => c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0)).length;
+  return visibleChats(chats, user.uid, blocks).filter((c) => c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0)).length;
 }
 
+const dmOther = (c, uid) => c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "";
 const chatTitle = (c, uid) => (c.type === "group" ? c.name : c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "Čet");
+
+const blocksOf = (ctx) => (ctx.blocks ? ctx.blocks() : []);
+const isBlockedName = (ctx, name) => {
+  const n = String(name || "").trim().replace(/^@/, "").toLowerCase();
+  return blocksOf(ctx).some((b) => b.id === n);
+};
 
 // Dugmići sa imenima prijatelja (preskače imena iz skip). Klik obrađuje roditelj preko [data-friend].
 const friendChips = (friends, skip = [], picked = []) => {
@@ -90,7 +99,7 @@ export function mountChat(root, ctx, chatId) {
 function list(box, ctx, user) {
   box.innerHTML = `
     <h1 class="g-title"><span aria-hidden="true">💬</span> Četovi</h1>
-    <p class="g-sub">Privatne poruke i grupe. Poruke se brišu posle ${CHAT_DAYS} dana.</p>
+    <p class="g-sub">Privatne poruke i grupe. Poruke se brišu posle ${CHAT_DAYS} dana. <a href="#/ljudi">Nađi korisnike</a></p>
     <form class="g-invite" data-cform="dm" autocomplete="off">
       <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime" autocapitalize="off" spellcheck="false">
       <button type="submit" class="btn btn-primary">Pošalji poruku</button>
@@ -105,12 +114,13 @@ function list(box, ctx, user) {
         <button type="submit" class="btn btn-primary">Napravi grupu</button>
       </form>
     </details>
-    <ul class="c-list" aria-label="Tvoji četovi"></ul>`;
+    <ul class="c-list" aria-label="Tvoji četovi"></ul>
+    <div class="c-blocked-slot"></div>`;
   const ul = box.querySelector(".c-list");
 
   function draw() {
     const seen = read(SEEN_KEY)[user.uid] || {};
-    const chats = visibleChats(ctx.chats(), user.uid);
+    const chats = visibleChats(ctx.chats(), user.uid, blocksOf(ctx));
     ul.innerHTML = chats.length
       ? chats.map((c) => {
         const unread = c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0);
@@ -138,8 +148,15 @@ function list(box, ctx, user) {
     const hint = friends.length ? `<p class="g-note f-hint">Tvoji prijatelji</p>` : "";
     dm.innerHTML = hint + friendChips(friends);
     grp.innerHTML = friendChips(friends, [], namesIn().map((n) => n.toLowerCase()));
+    const blocks = blocksOf(ctx);
+    box.querySelector(".c-blocked-slot").innerHTML = blocks.length
+      ? `<details class="c-blocked"><summary>Blokirani korisnici (${blocks.length})</summary>
+          <ul>${blocks.map((b) => `<li><span>${esc(b.name)}</span><button type="button" class="btn btn-small" data-unblock="${esc(b.name)}">Odblokiraj</button></li>`).join("")}</ul></details>`
+      : "";
   }
   box.addEventListener("click", (e) => {
+    const ub = e.target.closest("[data-unblock]");
+    if (ub) { ub.disabled = true; run(() => ctx.backend.unblockUser(ub.dataset.unblock)); return; }
     const b = e.target.closest("[data-friend]");
     if (!b) return;
     const name = b.dataset.friend;
@@ -165,6 +182,7 @@ function list(box, ctx, user) {
     btn.disabled = true;
     run(async () => {
       if (f.dataset.cform === "dm") {
+        if (isBlockedName(ctx, f.username.value)) throw new Error("Blokirao si tog korisnika. Odblokiraj ga u listi blokiranih ispod.");
         const id = await ctx.backend.openDm(f.username.value);
         location.hash = `#/cet/${id}`;
       } else {
@@ -188,6 +206,7 @@ function conversation(box, ctx, user, cid) {
   let waited = false;
   let pendingReport = "";
   let confirmLeave = false;
+  let confirmBlock = false;
   let addOpen = false;
   let headSig = "";
 
@@ -225,7 +244,10 @@ function conversation(box, ctx, user, cid) {
           ${confirmLeave
             ? `<button type="button" class="btn btn-small btn-danger" data-act="leave-yes">Da, napusti</button><button type="button" class="btn btn-small ghost" data-act="leave-no">Ne</button>`
             : `<button type="button" class="btn btn-small ghost" data-act="leave">Napusti grupu</button>`}`
-          : `<button type="button" class="btn btn-small ghost" data-act="hide">Sakrij čet</button>`}
+          : `<button type="button" class="btn btn-small ghost" data-act="hide">Sakrij čet</button>
+          ${confirmBlock
+            ? `<button type="button" class="btn btn-small btn-danger" data-act="block-yes">Da, blokiraj</button><button type="button" class="btn btn-small ghost" data-act="block-no">Ne</button>`
+            : `<button type="button" class="btn btn-small ghost" data-act="block">Blokiraj</button>`}`}
       </div>
       ${addOpen ? `<form class="g-invite c-add" data-cform="add" autocomplete="off">
         <input name="username" type="text" placeholder="Korisničko ime" maxlength="20" required aria-label="Korisničko ime novog člana" autocapitalize="off" spellcheck="false">
@@ -234,7 +256,8 @@ function conversation(box, ctx, user, cid) {
   }
 
   function msgHtml() {
-    const live = msgs.filter((m) => m.expiresAt > Date.now());
+    const blocked = new Set(blocksOf(ctx).map((b) => b.id));
+    const live = msgs.filter((m) => m.expiresAt > Date.now() && !blocked.has(String(m.authorName).toLowerCase()));
     if (!live.length) return `<p class="c-empty">Još nema poruka. Napiši prvu.</p>`;
     let out = "";
     let lastDay = "";
@@ -346,6 +369,13 @@ function conversation(box, ctx, user, cid) {
     else if (act === "leave") { confirmLeave = true; renderHead(); }
     else if (act === "leave-no") { confirmLeave = false; renderHead(); }
     else if (act === "leave-yes") run(async () => { await ctx.backend.leaveChat(cid); location.hash = "#/cet"; });
+    else if (act === "block") { confirmBlock = true; renderHead(); }
+    else if (act === "block-no") { confirmBlock = false; renderHead(); }
+    else if (act === "block-yes") run(async () => {
+      await ctx.backend.blockUser(dmOther(chat, user.uid), blocksOf(ctx).length);
+      ctx.toast("Korisnik je blokiran.");
+      location.hash = "#/cet";
+    });
     else if (act === "hide") { hideChat(user.uid, cid); if (ctx.refresh) ctx.refresh(); location.hash = "#/cet"; }
     else if (act === "del") run(() => ctx.backend.deleteMessage(cid, t.dataset.id));
     else if (act === "report") { pendingReport = t.dataset.id; renderMsgs(); }
@@ -366,6 +396,6 @@ function conversation(box, ctx, user, cid) {
   });
 
   onCleanup(ctx.onChats(sync));
-  if (ctx.onFriends) onCleanup(ctx.onFriends(() => { if (addOpen) renderHead(); }));
+  if (ctx.onFriends) onCleanup(ctx.onFriends(() => { renderMsgs(); if (addOpen) renderHead(); }));
   sync();
 }

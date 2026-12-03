@@ -109,6 +109,26 @@ Meni „Četovi“ (adresa `#/cet`): privatne poruke (upišeš korisničko ime) 
 
 Na profilu drugog korisnika (`#/u/<ime>`) dugme „Dodaj u prijatelje“ stavlja njegovo ime na tvoju listu (najviše 100, `FRIENDS_MAX` u `db.js`). Lista je lična: druga strana ne dobija ništa i ne mora da prihvati. Prijatelji se pojavljuju kao dugmići u Četovima (klik otvara privatnu poruku, u formi za grupu dodaje ime u polje, a u „Dodaj člana“ upisuje ime) i u Igrama (klik odmah šalje poziv za izabranu igru). Čuvaju se u `users/{uid}/friends`, a za to je potreban novi blok u `firestore.rules`.
 
+## Tabela rezultata
+
+Zmijice i Block Blast imaju tabelu deset najboljih rezultata (`scores/{igra}/players/{ime}`). Svako ima jedan unos po igri i rezultat može samo da raste. Rezultat računa aplikacija u pregledaču, pa ga ko hoće može lažirati preko konzole; zato moderator na tabeli ima dugme „Ukloni“. Rekord koji već postoji na uređaju upisuje se u tabelu čim se prijavljen korisnik otvori igru.
+
+## Pretraga korisnika
+
+Strana „Ljudi“ (`#/ljudi`) traži korisnike po početku imena (najmanje 2 slova) u kolekciji `usernames`. Polje `name` u tom dokumentu čuva ispravno pisanje imena. Stariji nalozi ga dobijaju sami, jednom po uređaju, čim se prijave sa novom verzijom (zato moraju da budu objavljena najnovija pravila).
+
+## Potvrda email adrese (obavezna)
+
+Pri registraciji Firebase šalje mejl sa linkom, a nepotvrđeni nalozi vide traku „Potvrdi email adresu“ sa dugmadima „Pošalji ponovo“ i „Potvrdio sam“. Dok adresa nije potvrđena, nalog može samo da čita: ne može da objavljuje, komentariše, glasa, piše poruke, zove u igru, pravi forume ni upisuje rezultate. To proveravaju i aplikacija i pravila (funkcija `emailOk()` u `firestore.rules`). Poruka može da završi u spamu. Dugme „Potvrdio sam“ osvežava i dozvolu na serveru, pa pisanje proradi odmah, bez nove prijave. Potvrda dokazuje da korisnik ima pristup adresi, a ne da je učenik. Mejl sa linkom se šalje na svaku adresu uneta pri registraciji, to se ne može izbeći. Da bi se potvrda isključila, u `emailOk()` stavi `return true;`.
+
+## Blokiranje
+
+Na profilu (i u privatnoj poruci) dugme „Blokiraj“ stavlja korisnika na tvoju listu (`users/{uid}/blocks`, najviše 200). Pravila sprečavaju blokiranog da ti pošalje poruku, otvori čet, doda te u grupu ili te pozove u igru. Kod tebe se skrivaju njegove objave, komentari i poruke, a čet sa njim nestaje iz spiska. Blokiranog možeš da odblokiraš na dnu strane Četovi ili na njegovom profilu. Blokirani korisnik dobija poruku da „te je možda blokirao“.
+
+## Izmena objave
+
+Autor na svojoj objavi ima dugme „Izmeni“ (naslov, tekst, link). Forum i slika ostaju isti, a pored objave piše „izmenjeno“.
+
 ## Instalacija kao aplikacija (PWA i APK)
 
 Sajt ima `manifest.json`, `sw.js` i ikonice u folderu `icons/`, pa može da se instalira kao aplikacija.

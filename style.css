@@ -786,3 +786,30 @@ label.btn { cursor: pointer; }
 .f-chip:disabled { opacity: 0.55; cursor: default; }
 .f-chip.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
 .c-add + .f-chips { margin-top: 8px; }
+
+/* ---- tabela rezultata ---- */
+.g-top { margin-top: 22px; max-width: 520px; }
+.g-top h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.g-top-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.g-top-list li { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.g-top-list li.g-note { display: block; background: none; border: 0; }
+.g-top-list li.me { border-color: var(--primary); background: var(--surface-2); }
+.g-top-rank { width: 1.6em; font-weight: 700; color: var(--ink-3); text-align: right; }
+.g-top-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-top-list b { font-variant-numeric: tabular-nums; }
+.g-top-note:empty { display: none; }
+
+/* ---- potvrda emaila, pretraga korisnika, blokirani, izmenjeno ---- */
+.banner.verify { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.banner-btns { display: inline-flex; gap: 8px; margin-left: auto; }
+.p-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
+.p-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.p-row.g-note, .p-list > .g-note { background: none; border: 0; padding: 4px 0; }
+.p-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-btns { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.c-blocked { margin-top: 18px; color: var(--ink-2); font-size: 0.9rem; }
+.c-blocked summary { cursor: pointer; }
+.c-blocked ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
+.c-blocked li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.edited { color: var(--ink-3); font-size: 0.8rem; }
+.edited::before { content: "· "; }
