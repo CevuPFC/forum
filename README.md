@@ -155,7 +155,7 @@ Autor na svojoj objavi ima dugme „Izmeni“ (naslov, tekst, link). Forum i sli
 
 - **@spominjanje:** napiši `@ime` u objavi ili komentaru. Ime postaje link na profil, a ta osoba dobija notifikaciju u zvoncetu, i na telefon ako je uključila push.
 - **Nivoi i bedževi:** na profilu se vidi nivo (od 🌱 Novajlija do 👑 Glas Glasa), traka napretka i bedževi. XP se računa ovako: tema 10, komentar 3, svaki glas na tvojim objavama 2. Ništa se posebno ne upisuje u bazu, sve se računa iz objava i komentara.
-- **Pitanje dana:** na vrhu „Sve objave“ svaki dan je novo pitanje (lista je u `app.js`, konstanta `QOTD`, možeš da dopišeš svoja). Svako ima jedan odgovor dnevno i može da ga izmeni. Odgovori se čuvaju u `qotd/{dan}/answers`, a briše ih autor ili moderator.
+- **Pitanje dana:** na vrhu „Sve objave“ svaki dan je novo pitanje (lista je u `app.js`, konstanta `QOTD`, možeš da dopišeš svoja). Svako ima jedan odgovor dnevno i može da ga izmeni. Odgovori se čuvaju u `qotd/{dan}/answers`, a briše ih autor ili moderator. Administrator može da postavi današnje pitanje sam (dugme „✏️ Postavi pitanje“ na kartici, 🎲 bira nasumično iz liste); ako ga ne postavi, ostaje automatsko. U ponoć adminima stiže push podsetnik (vidi glas-push README).
 
 Posle ove verzije objavi nova `firestore.rules` (dodati su `mention` i `qotd`). Ako koristiš push, ponovo otpremi i `glas-push` jer sada šalje i spominjanja.
 

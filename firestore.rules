@@ -189,6 +189,19 @@ service cloud.firestore {
     // Kolekcija pushLog je samo za server (sprečava duplikate), pa za nju nema pravila: aplikacija je ne vidi.
     // Pitanje dana: qotd/{dan}/answers/{uid}. Svako ima jedan odgovor po danu (može da ga izmeni),
     // briše ga autor ili administrator.
+    // Samo pitanje (qotd/{dan}) postavlja administrator. Ako ga nema, Glas prikazuje pitanje iz svoje liste.
+    match /qotd/{day} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['question', 'by', 'createdAt'])
+        && request.resource.data.question is string
+        && request.resource.data.question.size() >= 5 && request.resource.data.question.size() <= 200
+        && request.resource.data.by == myName()
+        && request.resource.data.createdAt == request.time;
+      allow delete: if isAdmin();
+    }
+
     match /qotd/{day}/answers/{uid} {
       allow read: if true;
       allow create, update: if emailOk() && request.auth.uid == uid

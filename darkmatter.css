@@ -879,3 +879,4 @@ input[type="text"], input[type="email"], input[type="password"], input[type="url
 .qotd-empty { color: var(--ink-2); margin: 12px 0 4px; }
 @keyframes dm-rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .level-emoji, .level-bar i, .qotd-list li { animation: none; } }
+.qotd-admin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ink-2); font-size: .84rem; margin: -4px 0 12px; }

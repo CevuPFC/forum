@@ -28,7 +28,8 @@
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
-//  loadQotd(dan) -> [{id,name,text,createdAt}], answerQotd(dan, tekst), deleteQotd(dan, uid)   (Pitanje dana)
+//  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
+//  setQotdQuestion(dan, pitanje)                      (Pitanje dana; pitanje postavlja administrator)
 //  subscribeBlocks(uid, cb), blockUser(ime, trenutniBroj), unblockUser(ime)   (blokirani korisnici, najviše BLOCKS_MAX)
 //  updatePost(id, {title,body,url})                     (izmena objave, samo autor)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
@@ -183,6 +184,13 @@ function cleanNotify(list, meUid) {
     seen.add(t.uid);
     return true;
   });
+}
+
+function validateQuestion(text) {
+  const q = String(text || "").trim();
+  if (q.length < 5) throw fail("Pitanje mora imati bar 5 znakova.");
+  if (q.length > 200) throw fail("Pitanje može imati najviše 200 znakova.");
+  return q;
 }
 
 function validateComment(body) {
@@ -1304,8 +1312,22 @@ async function createFirebaseBackend(config, pushCfg) {
 
     // Pitanje dana: qotd/{dan}/answers/{uid}, jedan odgovor po korisniku (može da se izmeni).
     async loadQotd(day) {
-      const s = await getDocs(query(collection(db, "qotd", day, "answers"), orderBy("createdAt", "desc"), limit(50)));
-      return s.docs.map(mapDoc);
+      const [q, s] = await Promise.all([
+        getDoc(doc(db, "qotd", day)).catch(() => null),
+        getDocs(query(collection(db, "qotd", day, "answers"), orderBy("createdAt", "desc"), limit(50))),
+      ]);
+      return { question: q && q.exists() ? q.data().question || "" : "", list: s.docs.map(mapDoc) };
+    },
+
+    async setQotdQuestion(day, text) {
+      const me = need();
+      if (!me.isAdmin) throw fail("Pitanje dana postavljaju samo administratori.");
+      const q = validateQuestion(text);
+      try {
+        await setDoc(doc(db, "qotd", day), { question: q, by: me.username, createdAt: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
     },
 
     async answerQotd(day, text) {
@@ -1595,7 +1617,16 @@ function createDemoBackend() {
     },
 
     async loadQotd(day) {
-      return clone(Object.values((data.qotd || {})[day] || {}).sort((a, b) => b.createdAt - a.createdAt));
+      const answers = Object.values((data.qotd || {})[day] || {}).sort((a, b) => b.createdAt - a.createdAt);
+      return { question: (data.qotdQ || {})[day] || "", list: clone(answers) };
+    },
+
+    async setQotdQuestion(day, text) {
+      const m = need();
+      if (!m.isAdmin) throw fail("Pitanje dana postavljaju samo administratori.");
+      data.qotdQ = data.qotdQ || {};
+      data.qotdQ[day] = validateQuestion(text);
+      save();
     },
 
     async answerQotd(day, text) {

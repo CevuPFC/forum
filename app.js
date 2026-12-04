@@ -251,15 +251,15 @@ const QOTD = [
 ];
 const qotdDay = () => new Date().toLocaleDateString("sv-SE"); // GGGG-MM-DD po lokalnom vremenu
 const qotdQuestion = (day) => QOTD[Math.floor(Date.parse(day + "T00:00:00Z") / 864e5) % QOTD.length];
-const qotd = { day: "", list: null, all: false, loading: false };
+const qotd = { day: "", question: "", list: null, all: false, loading: false };
 
 function loadQotd(force) {
   const day = qotdDay();
   if (!backend || (!force && qotd.day === day && (qotd.list || qotd.loading))) return;
-  if (qotd.day !== day) qotd.list = null;
+  if (qotd.day !== day) { qotd.list = null; qotd.question = ""; }
   qotd.day = day;
   qotd.loading = true;
-  backend.loadQotd(day).then((l) => { qotd.list = l; }, () => { qotd.list = qotd.list || []; })
+  backend.loadQotd(day).then((r) => { qotd.question = r.question; qotd.list = r.list; }, () => { qotd.list = qotd.list || []; })
     .finally(() => { qotd.loading = false; renderData(); });
 }
 
@@ -277,7 +277,9 @@ function qotdCard() {
   const value = state.draft.qotd !== undefined ? state.draft.qotd : mine ? mine.text : "";
   return `<section class="panel qotd">
     <div class="qotd-head"><span class="qotd-tag">☀️ Pitanje dana</span>${qotd.list ? `<span class="qotd-count">${pluralAnswers(list.length)}</span>` : ""}</div>
-    <h2 class="qotd-q">${esc(qotdQuestion(qotd.day || qotdDay()))}</h2>
+    <h2 class="qotd-q">${esc(qotd.question || qotdQuestion(qotd.day || qotdDay()))}</h2>
+    ${me && me.isAdmin && qotd.list ? `<p class="qotd-admin">${qotd.question ? "Pitanje je postavio administrator." : "Pitanje je automatsko iz liste."}
+      <button class="btn btn-small" type="button" data-action="qotd-set">✏️ Postavi pitanje</button></p>` : ""}
     ${me ? `<form class="qotd-form" data-form="qotd">
         <input id="qotd-input" type="text" name="text" maxlength="200" data-draft="qotd" autocomplete="off" aria-label="Tvoj odgovor"
           placeholder="${mine ? "Izmeni svoj odgovor" : "Tvoj odgovor…"}" value="${esc(value)}">
@@ -1751,6 +1753,25 @@ async function runAction(el) {
     case "notifs": return notifsDialog();
     case "push-settings": return pushDialog();
     case "qotd-all": qotd.all = !qotd.all; return render();
+    case "qotd-set":
+      openDialog(`<h2>Pitanje dana</h2>
+        <form data-form="qotd-set">
+          <label class="field"><span>Današnje pitanje (${esc(qotd.day)})</span>
+            <input id="qotd-q-input" type="text" name="question" minlength="5" maxlength="200" required value="${esc(qotd.question || qotdQuestion(qotd.day))}"></label>
+          <div class="row" style="flex-wrap:wrap">
+            <button class="btn" type="button" data-action="qotd-random">🎲 Nasumično</button>
+            <button class="btn btn-primary" type="submit">Postavi</button>
+            <button class="btn" type="button" data-action="close-dialog">Otkaži</button>
+          </div>
+        </form>`);
+      return;
+    case "qotd-random": {
+      const input = $("#qotd-q-input");
+      let q;
+      do q = QOTD[Math.floor(Math.random() * QOTD.length)]; while (q === input.value && QOTD.length > 1);
+      input.value = q;
+      return;
+    }
     case "qotd-del":
       try { await backend.deleteQotd(qotd.day, id); toast("Odgovor je obrisan"); } catch (e) { toast(e.message); }
       return loadQotd(true);
@@ -1992,6 +2013,12 @@ async function submitForm(form) {
         location.hash = `#/p/${id}`;
         break;
       }
+      case "qotd-set":
+        await backend.setQotdQuestion(qotd.day, String(fd.get("question")));
+        closeDialog();
+        toast("Pitanje dana je postavljeno");
+        loadQotd(true);
+        break;
       case "qotd":
         await backend.answerQotd(qotdDay(), String(fd.get("text")));
         delete state.draft.qotd;
