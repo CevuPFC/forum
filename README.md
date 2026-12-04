@@ -19,6 +19,28 @@ Sajt je običan HTML/CSS/JS bez build koraka, pa može direktno na GitHub Pages.
 - Igre (meni „Igre“, adresa `#/igre`): šah protiv računara (tri nivoa, sva pravila uključujući rokadu, en passant i promociju), zmijice, Block Blast i iks-oks. Rade u pregledaču bez servera; rekordi se čuvaju samo na tom uređaju (localStorage). Protiv računara ne traže nikakvu promenu u Firebase-u.
 - Online partije (šah i iks-oks): na stranici „Igre“ upišeš korisničko ime prijatelja i izabereš igru. Poziv mu stiže čim otvori Glas (broj pored „Igre“ i obaveštenje), a kad prihvati, igrate u realnom vremenu. Partije su u kolekciji `matches` i vide ih samo oba igrača. Za ovo moraš da objaviš novi `firestore.rules`. Pravila baze čuvaju ko sme da menja partiju i čiji je red, a da li je potez po pravilima šaha proveravaju aplikacije igrača (ko izmeni kod u pregledaču može da vara). Ne postoji push obaveštenje: poziv i potez se vide dok je Glas otvoren.
 
+## Izgled: Dark Matter
+
+Glas koristi hladnu, tamnu „staklenu“ temu po uzoru na Dark Matter (Discord temu). Izgled je u dva fajla:
+
+- `darkmatter.css`: boje, pozadina, uglovi, animacije. Učitava se posle `style.css`, pa `style.css` može da ostane netaknut.
+- `customize.js`: panel **Prilagodi izgled** (ikonica sa klizačima gore desno), logo u kartici pregledača, čestice u pozadini i animacije.
+
+Panel ima šest kartica:
+
+- **Tema**: 6 gotovih tema (Dark Matter, Neon Glas, Aurora, Matrica, Žar, Sakura), font, veličina teksta i avatara, zbijen raspored.
+- **Boje**: glavna boja (ponuđene ili bilo koja), druga boja za prelive, boja panela, boja obaveštenja, jačina sjaja.
+- **Pozadina**: 7 gotovih pozadina, link do slike ili GIF-a, slika sa uređaja, zamućenje, zatamnjenje, zasićenost, pomeranje pozadine, providnost i zamućenje panela.
+- **Oblik**: uglovi od potpuno oštrih do okruglih (menja sve na sajtu, i logo), oblik avatara (krug, obli kvadrat, kvadrat, šestougao), širina sajta i levog menija.
+- **Animacije**: uključene ili isključene, brzina, čestice (sneg, zvezde, svici, mehurići) i njihova količina, naginjanje objava, svetlo i iskrice za kursorom, pojavljivanje objava pri skrolovanju.
+- **Napredno**: kod izgleda za deljenje sa drugarima, nasumičan izgled, svoj CSS.
+
+Podešavanja se čuvaju samo u tom pregledaču (`localStorage`, ključ `glas.dm`) i ne idu u Firebase. Ko u sistemu ima uključeno „smanji pokrete“, animacije su mu automatski ugašene.
+
+Na računaru se levi meni (forumi i zabava) i desna kolona skroluju odvojeno od objava. Logo u ćošku, ikonica u kartici pregledača i boja trake na telefonu prate izabranu boju i uglove. Ikonice za instaliranu aplikaciju su u folderu `icons`.
+
+Podrazumevane vrednosti menjaš u `DEFAULTS` na vrhu `customize.js`.
+
 ## Isprobaj odmah (demo režim)
 
 Dok je `firebase-config.js` prazan, forum radi u demo režimu: podaci se čuvaju samo u tvom pregledaču. Demo nalozi:

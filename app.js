@@ -203,7 +203,7 @@ function renderThemeButton() {
   btn.innerHTML = currentTheme() === "dark" ? icon.sun : icon.moon;
   btn.title = currentTheme() === "dark" ? "Svetla tema" : "Tamna tema";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = currentTheme() === "dark" ? "#0d0b1a" : "#f5f3ff";
+  if (meta) meta.content = currentTheme() === "dark" ? "#0c0e12" : "#dfe7f0";
 }
 function toggleTheme() {
   const next = currentTheme() === "dark" ? "light" : "dark";

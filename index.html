@@ -5,17 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Glas: mesto za razgovor mladih</title>
   <meta name="description" content="Glas je mesto gde mladi pokreću teme o igricama, muzici, filmovima, sportu, mimovima i svemu ostalom.">
-  <meta name="theme-color" content="#0d0b1a">
+  <meta name="theme-color" content="#0c0e12">
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Glas">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236D4AFF'/%3E%3Ctext x='29' y='47' font-size='42' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3Eg%3C/text%3E%3Ccircle cx='47' cy='45' r='5' fill='%23FF4FA3'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2325ACE8'/%3E%3Ctext x='29' y='47' font-size='42' font-family='Arial' font-weight='700' text-anchor='middle' fill='white'%3Eg%3C/text%3E%3Ccircle cx='47' cy='45' r='5' fill='%23E8FBFF'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Karla:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600;800&family=Space+Grotesk:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="darkmatter.css">
   <script>
     // Tamna tema je podrazumevana. Postavi je pre iscrtavanja da ekran ne "trepne".
     try {
@@ -24,6 +25,8 @@
       document.documentElement.dataset.theme = "dark";
     }
   </script>
+  <!-- Dark Matter: podešavanja izgleda se primene pre iscrtavanja -->
+  <script src="customize.js"></script>
   <script>
     // Service worker: instalacija kao aplikacija + rad bez interneta za već otvoren sajt.
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
@@ -37,10 +40,18 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="#/" aria-label="Glas, početna">
-        <svg class="brand-mark" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true">
-          <rect width="64" height="64" rx="16" fill="var(--primary)"/>
-          <text x="29" y="47" font-size="42" font-family="Bricolage Grotesque, Arial, sans-serif" font-weight="800" text-anchor="middle" fill="#fff">g</text>
-          <circle cx="47" cy="45" r="5" fill="var(--pink)"/>
+        <svg class="brand-mark" viewBox="0 0 64 64" width="38" height="38" aria-hidden="true">
+          <defs>
+            <linearGradient id="bm-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="bm-s1" stop-color="#25ace8"/><stop offset="1" class="bm-s2" stop-color="#1d6586"/></linearGradient>
+            <radialGradient id="bm-light" cx="0.28" cy="0.18" r="0.75"><stop offset="0" stop-color="#fff" stop-opacity="0.38"/><stop offset="0.65" stop-color="#fff" stop-opacity="0"/></radialGradient>
+          </defs>
+          <rect class="bm-bg" width="64" height="64" rx="16" fill="url(#bm-grad)"/>
+          <rect class="bm-shine" width="64" height="64" rx="16" fill="url(#bm-light)"/>
+          <ellipse class="bm-orbit" cx="32" cy="34" rx="27" ry="9" transform="rotate(-24 32 34)" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="2"/>
+          <text class="bm-g" x="31" y="46" font-size="40" font-family="Karla, Arial, sans-serif" font-weight="800" text-anchor="middle" fill="#fff">g</text>
+          <g transform="rotate(-24 32 34)">
+            <circle class="bm-moon" r="3.6" fill="#e8fbff"><animateMotion dur="6s" repeatCount="indefinite" path="M59,34 A27,9 0 1,1 5,34 A27,9 0 1,1 59,34"/></circle>
+          </g>
         </svg>
         <span class="brand-name">glas<i>.</i></span>
       </a>
