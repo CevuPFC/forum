@@ -87,7 +87,11 @@ const pluralPosts = (n) =>
   `${n} ${n % 10 === 1 && n % 100 !== 11 ? "objava" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "objave" : "objava"}`;
 
 function formatBody(text) {
-  return esc(text).replace(/(https?:\/\/[^\s<]+)/g, (m) => {
+  return esc(text).replace(/(https?:\/\/[^\s<]+)|(^|[\s(])@([A-Za-z0-9_.]{3,20})/g, (m, link, pre, at) => {
+    if (at) {
+      const name = at.replace(/\.+$/, "");
+      return `${pre}<a class="mention" href="#/u/${enc(name)}">@${name}</a>${at.slice(name.length)}`;
+    }
     const trail = (m.match(/[.,;:!?)]+$/) || [""])[0];
     const url = trail ? m.slice(0, -trail.length) : m;
     return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
@@ -180,6 +184,114 @@ const photoPending = new Set();
 // Baner profila se učitava samo kad se otvori profil tog korisnika.
 const banners = {};
 const bannerPending = new Set();
+const stats = {}; // ime malim slovima -> {posts, comments} za nivo na profilu
+const statsPending = new Set();
+
+/* ---------- Nivoi i bedževi (računaju se iz broja objava, komentara i glasova) ---------- */
+const LEVELS = [
+  [0, "Novajlija", "🌱"], [20, "Posmatrač", "👀"], [60, "Sagovornik", "💬"], [120, "Redovni", "📌"], [220, "Glasni", "📣"],
+  [400, "Iskusni", "⭐"], [700, "Veteran", "🛡️"], [1100, "Legenda", "🏆"], [1700, "Mudrac", "🧠"], [2500, "Glas Glasa", "👑"],
+];
+const BADGES = [
+  ["📝", "Prva tema", "Pokrenuo je prvu temu", (s) => s.posts >= 1],
+  ["✍️", "Pisac", "10 tema", (s) => s.posts >= 10],
+  ["💬", "Prvi komentar", "Napisao je prvi komentar", (s) => s.comments >= 1],
+  ["🗣️", "Pričalica", "50 komentara", (s) => s.comments >= 50],
+  ["🔥", "Hit objava", "Objava sa 10+ glasova", (s) => s.top >= 10],
+  ["⭐", "Omiljen", "50+ glasova na objavama", (s) => s.karma >= 50],
+  ["🏛️", "Stub zajednice", "200 objava i komentara", (s) => s.posts + s.comments >= 200],
+  ["🛡️", "Moderator", "Čuva red na Glasu", (s) => s.staff],
+];
+
+function levelOf(xp) {
+  let i = 0;
+  while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][0]) i++;
+  const next = LEVELS[i + 1];
+  return { n: i + 1, name: LEVELS[i][1], emoji: LEVELS[i][2], next,
+    pct: next ? (xp - LEVELS[i][0]) / (next[0] - LEVELS[i][0]) : 1 };
+}
+
+function levelCard(name, own) {
+  const st = stats[name.toLowerCase()];
+  if (!st) return `<section class="panel level-card"><p class="feed-desc">${st === null ? "Nivo trenutno nije dostupan." : "Računam nivo…"}</p></section>`;
+  const scores = own.map((p) => p.score || 0);
+  const s = { ...st, karma: scores.reduce((a, b) => a + b, 0), top: Math.max(0, ...scores), staff: isStaff(name) };
+  const xp = s.posts * 10 + s.comments * 3 + Math.max(0, s.karma) * 2;
+  const lv = levelOf(xp);
+  return `<section class="panel level-card">
+    <div class="level-top">
+      <span class="level-emoji" aria-hidden="true">${lv.emoji}</span>
+      <div class="level-info"><b>Nivo ${lv.n} · ${lv.name}</b>
+        <span>${xp} XP${lv.next ? ` · još ${lv.next[0] - xp} do nivoa „${lv.next[1]}“` : " · najviši nivo!"}</span></div>
+    </div>
+    <div class="level-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lv.pct * 100)}"><i style="width:${(lv.pct * 100).toFixed(1)}%"></i></div>
+    <p class="level-why">${s.posts} tema · ${s.comments} ${s.comments % 10 === 1 && s.comments % 100 !== 11 ? "komentar" : "komentara"} · ${s.karma} ${s.karma % 10 === 1 && s.karma % 100 !== 11 ? "glas" : "glasova"} na objavama</p>
+    <ul class="badges">${BADGES.map(([e, n, d, ok]) => `<li class="${ok(s) ? "got" : ""}" title="${esc(d)}"><span aria-hidden="true">${e}</span>${esc(n)}</li>`).join("")}</ul>
+  </section>`;
+}
+
+/* ---------- Pitanje dana ---------- */
+const QOTD = [
+  "Koja ti je omiljena igrica svih vremena i zašto?", "Da možeš da imaš jednu supermoć, koju bi izabrao?",
+  "Koja pesma ti je trenutno na repeat-u?", "Najbolja serija koju si gledao ove godine?",
+  "Šta bi uradio sa milion evra?", "Pica ili burger?", "Koji predmet u školi bi ukinuo, a koji bi dodao?",
+  "Gde bi otputovao da možeš sutra, besplatno?", "Najbolji film za gledanje sa društvom?",
+  "Šta te najviše nervira kod društvenih mreža?", "Koju veštinu bi voleo da naučiš ove godine?",
+  "Jutarnji tip ili noćna ptica?", "Koji ti je najbolji savet koji si ikad dobio?",
+  "Mačke ili psi?", "Koja aplikacija ti oduzima najviše vremena?", "Tvoj omiljeni sport za gledanje ili igranje?",
+  "Da možeš da razgovaraš sa bilo kojom osobom iz istorije, ko bi to bio?", "Šta je tvoj idealan vikend?",
+  "Koja hrana je potcenjena?", "Kakav posao bi voleo da radiš za 10 godina?", "Najbolja knjiga ili strip koji si pročitao?",
+  "Leto ili zima?", "Koji je tvoj omiljeni mim ove nedelje?", "Šta bi izmislio da možeš?",
+  "Najsmešnija stvar koja ti se desila u školi?", "Koji izvođač je najbolji uživo?", "Telefon: Android ili iPhone?",
+  "Da si glavni u školi jedan dan, šta bi promenio?", "Koja igra je najbolja za igranje sa drugarima?",
+  "Šta te uvek oraspoloži?", "Najbolji crtani film iz detinjstva?", "Koji grad u Srbiji je najlepši?",
+  "Da možeš da živiš u bilo kojoj igrici ili filmu, gde bi?", "Kafa, čaj ili energetsko piće?",
+  "Šta bi poručio sebi od pre 3 godine?", "Najbolji YouTuber ili striming kanal?", "Šta treba dodati na Glas?",
+  "Koja tehnologija će najviše promeniti svet za 10 godina?", "Najteži test koji si ikad imao?", "Kakvu muziku slušaš dok učiš?",
+];
+const qotdDay = () => new Date().toLocaleDateString("sv-SE"); // GGGG-MM-DD po lokalnom vremenu
+const qotdQuestion = (day) => QOTD[Math.floor(Date.parse(day + "T00:00:00Z") / 864e5) % QOTD.length];
+const qotd = { day: "", list: null, all: false, loading: false };
+
+function loadQotd(force) {
+  const day = qotdDay();
+  if (!backend || (!force && qotd.day === day && (qotd.list || qotd.loading))) return;
+  if (qotd.day !== day) qotd.list = null;
+  qotd.day = day;
+  qotd.loading = true;
+  backend.loadQotd(day).then((l) => { qotd.list = l; }, () => { qotd.list = qotd.list || []; })
+    .finally(() => { qotd.loading = false; renderData(); });
+}
+
+const pluralAnswers = (n) => {
+  const o = n % 10;
+  return `${n} ${o === 1 && n % 100 !== 11 ? "odgovor" : "odgovora"}`;
+};
+
+function qotdCard() {
+  loadQotd();
+  const list = (qotd.list || []).filter((a) => !isBlocked(a.name));
+  const me = state.user;
+  const mine = me && list.find((a) => a.id === me.uid);
+  const shown = qotd.all ? list : list.slice(0, 4);
+  const value = state.draft.qotd !== undefined ? state.draft.qotd : mine ? mine.text : "";
+  return `<section class="panel qotd">
+    <div class="qotd-head"><span class="qotd-tag">☀️ Pitanje dana</span>${qotd.list ? `<span class="qotd-count">${pluralAnswers(list.length)}</span>` : ""}</div>
+    <h2 class="qotd-q">${esc(qotdQuestion(qotd.day || qotdDay()))}</h2>
+    ${me ? `<form class="qotd-form" data-form="qotd">
+        <input id="qotd-input" type="text" name="text" maxlength="200" data-draft="qotd" autocomplete="off" aria-label="Tvoj odgovor"
+          placeholder="${mine ? "Izmeni svoj odgovor" : "Tvoj odgovor…"}" value="${esc(value)}">
+        <button class="btn btn-primary" type="submit">${mine ? "Izmeni" : "Odgovori"}</button></form>`
+      : `<p class="qotd-empty"><button class="btn btn-small" type="button" data-action="auth" data-value="login">Prijavi se</button> da odgovoriš.</p>`}
+    ${qotd.list === null ? `<p class="qotd-empty">Učitavam odgovore…</p>`
+      : shown.length ? `<ul class="qotd-list">${shown.map((a) => `<li>${avatar(a.name, "sm")}<div class="qotd-a">
+          <a class="qotd-name" href="#/u/${enc(a.name)}">${esc(a.name)}</a>${staffMark(a.name)} <span class="qotd-time">${ago(a.createdAt)}</span>
+          <p>${formatBody(a.text)}</p></div>
+          ${me && (a.id === me.uid || me.isAdmin) ? `<button class="notif-del" type="button" data-action="qotd-del" data-id="${esc(a.id)}" aria-label="Obriši odgovor">×</button>` : ""}</li>`).join("")}</ul>`
+      : `<p class="qotd-empty">Još niko nije odgovorio. Budi prvi!</p>`}
+    ${list.length > 4 ? `<button class="btn btn-small" type="button" data-action="qotd-all">${qotd.all ? "Prikaži manje" : `Prikaži sve (${list.length})`}</button>` : ""}
+  </section>`;
+}
 const bannerOf = (name) => banners[String(name || "").toLowerCase()] || "";
 
 const photoOf = (name) => photos[String(name || "").toLowerCase()] || "";
@@ -471,6 +583,13 @@ function ensurePhotos() {
   if (state.route.name === "user") add(state.route.username);
   if (state.route.name === "user") {
     const key = String(state.route.username).toLowerCase();
+    if (!(key in stats) && !statsPending.has(key)) {
+      statsPending.add(key);
+      backend.userStats(key).then(
+        (s) => { stats[key] = s; statsPending.delete(key); renderData(); },
+        () => { stats[key] = null; statsPending.delete(key); renderData(); }
+      );
+    }
     if (!(key in banners) && !bannerPending.has(key)) {
       bannerPending.add(key);
       backend.loadBanner(key).then(
@@ -512,8 +631,9 @@ const staffMark = (name) =>
 
 const unreadCount = () => state.notifs.filter((n) => !n.read).length;
 
+const NOTIF_TEXT = { reply: "je odgovorio na tvoj komentar u", mention: "te je spomenuo u", comment: "je komentarisao tvoju objavu" };
 const notifPlain = (n) =>
-  n.type === "reply" ? `${n.fromName} je odgovorio na tvoj komentar` : `${n.fromName} je komentarisao tvoju objavu`;
+  n.type === "reply" ? `${n.fromName} je odgovorio na tvoj komentar` : n.type === "mention" ? `${n.fromName} te je spomenuo` : `${n.fromName} je komentarisao tvoju objavu`;
 
 const bellIcon = svg('<path d="M6 9a6 6 0 0112 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20a2 2 0 004 0"/>', 20);
 
@@ -865,7 +985,7 @@ function feedView() {
   } else {
     body = `<div class="feed">${list.map(postRow).join("")}</div>`;
   }
-  return head + sortBar() + body;
+  return head + (!c && !q ? qotdCard() : "") + sortBar() + body;
 }
 
 const isFriend = (name) => state.friends.some((f) => f.id === String(name).toLowerCase());
@@ -912,7 +1032,7 @@ function userView() {
       ${mine ? `<button class="btn" type="button" data-action="logout">Odjavi se</button>` : ""}
       ${!mine && state.user ? friendButtons(name) : ""}
     </div>
-  </section></div>${mine ? `<div class="form-error" id="photo-error" role="alert"></div>` : ""}`;
+  </section></div>${mine ? `<div class="form-error" id="photo-error" role="alert"></div>` : ""}${levelCard(name, list)}`;
   const body = !state.postsLoaded
     ? loadingView()
     : list.length
@@ -1302,10 +1422,10 @@ function notifsDialog() {
     <button class="btn wide push-entry" type="button" data-action="push-settings">📱 Obaveštenja na telefonu</button>
     ${list.length
       ? `<ul class="notif-list">${list.map((n) => `<li><a href="#/p/${esc(n.postId)}" data-notif="${esc(n.id)}" class="${n.read ? "" : "unread"}">
-          <span class="notif-text"><b>${esc(n.fromName)}</b> ${n.type === "reply" ? "je odgovorio na tvoj komentar u" : "je komentarisao tvoju objavu"} „${esc(n.postTitle)}“</span>
+          <span class="notif-text"><b>${esc(n.fromName)}</b> ${NOTIF_TEXT[n.type] || NOTIF_TEXT.comment} „${esc(n.postTitle)}“</span>
           <span class="notif-time">${ago(n.createdAt)}</span></a>
           <button class="notif-del" type="button" data-action="notif-delete" data-id="${esc(n.id)}" aria-label="Obriši notifikaciju">×</button></li>`).join("")}</ul>`
-      : `<p>Za sada nema ništa novo. Ovde se pojavljuje kad neko komentariše tvoju objavu ili odgovori na tvoj komentar.</p>`}
+      : `<p>Za sada nema ništa novo. Ovde se pojavljuje kad neko komentariše tvoju objavu, odgovori na tvoj komentar ili te spomene sa @ime.</p>`}
     <div class="row">
       ${unreadCount() ? `<button class="btn" type="button" data-action="notifs-read-all">Označi sve kao pročitano</button>` : ""}
       ${list.length ? `<button class="btn" type="button" data-action="notifs-clear">Obriši sve</button>` : ""}
@@ -1314,7 +1434,7 @@ function notifsDialog() {
   $("#dlg").dataset.kind = "notifs";
 }
 
-const PUSH_LABELS = { messages: "Poruke u četovima", games: "Igre: poziv, prihvaćen poziv i tvoj potez", comments: "Komentari na tvoje objave i odgovori" };
+const PUSH_LABELS = { messages: "Poruke u četovima", games: "Igre: poziv, prihvaćen poziv i tvoj potez", comments: "Komentari, odgovori i kad te neko spomene sa @ime" };
 const PUSH_WHY = {
   config: "Push još nije podešen na ovom sajtu: u firebase-config.js treba popuniti pushConfig (uputstvo je u README.md).",
   ios: "Na iPhone-u prvo dodaj Glas na početni ekran (Podeli → Dodaj na početni ekran) i otvori ga sa ikonice.",
@@ -1630,6 +1750,10 @@ async function runAction(el) {
     case "pick-emoji": { const i = document.getElementById("forum-emoji"); if (i) i.value = v; return; }
     case "notifs": return notifsDialog();
     case "push-settings": return pushDialog();
+    case "qotd-all": qotd.all = !qotd.all; return render();
+    case "qotd-del":
+      try { await backend.deleteQotd(qotd.day, id); toast("Odgovor je obrisan"); } catch (e) { toast(e.message); }
+      return loadQotd(true);
     case "push-on":
       el.disabled = true;
       try { await backend.enablePush(pushPrefsFromDialog()); toast("Obaveštenja su uključena"); } catch (e) { toast(e.message); }
@@ -1863,16 +1987,24 @@ async function submitForm(form) {
           community: String(fd.get("community") || ""),
         });
         state.draft = { community: state.draft.community, title: "", body: "", url: "", image: "" };
+        delete stats[state.user.username.toLowerCase()];
         toast("Objavljeno");
         location.hash = `#/p/${id}`;
         break;
       }
+      case "qotd":
+        await backend.answerQotd(qotdDay(), String(fd.get("text")));
+        delete state.draft.qotd;
+        toast("Odgovor je sačuvan");
+        loadQotd(true);
+        break;
       case "comment":
         await backend.createComment({
           postId: state.route.id, parentId: null, body: String(fd.get("body")),
           postTitle: state.post ? state.post.title : "", notify: notifyTargets(null),
         });
         state.draftComment = "";
+        delete stats[state.user.username.toLowerCase()];
         toast("Komentarisano");
         render();
         break;

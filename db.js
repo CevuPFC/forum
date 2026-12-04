@@ -27,6 +27,8 @@
 //  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
+//  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
+//  loadQotd(dan) -> [{id,name,text,createdAt}], answerQotd(dan, tekst), deleteQotd(dan, uid)   (Pitanje dana)
 //  subscribeBlocks(uid, cb), blockUser(ime, trenutniBroj), unblockUser(ime)   (blokirani korisnici, najviše BLOCKS_MAX)
 //  updatePost(id, {title,body,url})                     (izmena objave, samo autor)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
@@ -161,7 +163,18 @@ function checkRename(id, name) {
     throw fail("Forum sa tim imenom već postoji.");
 }
 
-const NOTIF_TYPES = ["comment", "reply"];
+const NOTIF_TYPES = ["comment", "reply", "mention"];
+
+// @ime u tekstu: najviše 5 različitih imena (malim slovima).
+export const MENTION_RE = /(^|[^A-Za-z0-9_.@\/])@([A-Za-z0-9_.]{3,20})/g;
+export function mentionsIn(text) {
+  const out = new Set();
+  for (const m of String(text || "").matchAll(MENTION_RE)) {
+    out.add(m[2].replace(/\.+$/, "").toLowerCase());
+    if (out.size >= 5) break;
+  }
+  return [...out].filter((n) => n.length >= 3);
+}
 
 function cleanNotify(list, meUid) {
   const seen = new Set();
@@ -264,7 +277,7 @@ async function createFirebaseBackend(config, pushCfg) {
   const db = fs.getFirestore(app);
   const {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
-    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField,
+    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField, getCountFromServer,
   } = fs;
 
   const toMs = (v) =>
@@ -328,6 +341,13 @@ async function createFirebaseBackend(config, pushCfg) {
   /* ---------------- Push obaveštenja ---------------- */
   const PUSH_KEY = "glas.pushKey";
   const PUSH_PREFS = { messages: true, games: true, comments: true };
+  // @imena iz teksta -> [{uid, type:"mention"}] (nepostojeća imena se preskaču)
+  async function mentionTargets(text) {
+    const names = mentionsIn(text);
+    const snaps = await Promise.all(names.map((n) => getDoc(doc(db, "usernames", n)).catch(() => null)));
+    return snaps.filter((s) => s && s.exists() && s.data().uid).map((s) => ({ uid: s.data().uid, type: "mention" }));
+  }
+
   const pushServer = String(pushCfg.server || "").trim().replace(/\/+$/, "");
   const pushConfigured = Boolean(pushServer && pushCfg.vapidKey);
   let messagingMod = null;
@@ -1174,15 +1194,20 @@ async function createFirebaseBackend(config, pushCfg) {
           score: 0,
           commentCount: 0,
         };
-        if (!image) {
-          await setDoc(postRef, post);
-          return postRef.id;
-        }
-        const imgRef = doc(collection(db, "images"));
         const batch = writeBatch(db);
-        batch.set(imgRef, { data: image, authorId: me.uid, createdAt: serverTimestamp() });
-        batch.set(postRef, { ...post, imageId: imgRef.id });
+        const mentions = cleanNotify(await mentionTargets(`${p.title} ${p.body || ""}`), me.uid);
+        mentions.forEach((t) => batch.set(doc(collection(db, "users", t.uid, "notifications")), {
+          type: "mention", fromName: me.username, postId: postRef.id, postTitle: p.title.slice(0, 120),
+          commentId: "", createdAt: serverTimestamp(), read: false,
+        }));
+        if (image) {
+          const imgRef = doc(collection(db, "images"));
+          batch.set(imgRef, { data: image, authorId: me.uid, createdAt: serverTimestamp() });
+          post.imageId = imgRef.id;
+        }
+        batch.set(postRef, post);
         await batch.commit();
+        if (mentions.length) pushNotify({ kind: "post", postId: postRef.id });
         return postRef.id;
       } catch (e) {
         if (e && e.code === "permission-denied" && image)
@@ -1226,7 +1251,8 @@ async function createFirebaseBackend(config, pushCfg) {
       try {
         const batch = writeBatch(db);
         const ref = doc(collection(db, "comments"));
-        cleanNotify(notify, me.uid).forEach((t) => {
+        const targets = [...(Array.isArray(notify) ? notify : []), ...(await mentionTargets(text))];
+        cleanNotify(targets, me.uid).forEach((t) => {
           batch.set(doc(collection(db, "users", t.uid, "notifications")), {
             type: t.type,
             fromName: me.username,
@@ -1260,6 +1286,44 @@ async function createFirebaseBackend(config, pushCfg) {
       need();
       try {
         await updateDoc(doc(db, "comments", id), { body: "[obrisano]", deleted: true });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async userStats(name) {
+      const s = await getDoc(doc(db, "usernames", String(name).toLowerCase()));
+      if (!s.exists()) return { posts: 0, comments: 0 };
+      const uid = s.data().uid;
+      const [p, c] = await Promise.all([
+        getCountFromServer(query(collection(db, "posts"), where("authorId", "==", uid))),
+        getCountFromServer(query(collection(db, "comments"), where("authorId", "==", uid))),
+      ]);
+      return { posts: p.data().count, comments: c.data().count };
+    },
+
+    // Pitanje dana: qotd/{dan}/answers/{uid}, jedan odgovor po korisniku (može da se izmeni).
+    async loadQotd(day) {
+      const s = await getDocs(query(collection(db, "qotd", day, "answers"), orderBy("createdAt", "desc"), limit(50)));
+      return s.docs.map(mapDoc);
+    },
+
+    async answerQotd(day, text) {
+      const me = needVerified();
+      const t = String(text || "").trim();
+      if (!t) throw fail("Napiši odgovor.");
+      if (t.length > 200) throw fail("Odgovor može imati najviše 200 znakova.");
+      try {
+        await setDoc(doc(db, "qotd", day, "answers", me.uid), { name: me.username, text: t, createdAt: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    async deleteQotd(day, uid) {
+      need();
+      try {
+        await deleteDoc(doc(db, "qotd", day, "answers", uid));
       } catch (e) {
         throw friendlyError(e);
       }
@@ -1335,6 +1399,19 @@ function createDemoBackend() {
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch (_) { /* ignore */ }
     emit();
+  }
+
+  // Notifikacija "mention" za svako postojeće @ime (osim autora i onih koji su već obavešteni).
+  function demoMentions(text, me, postId, postTitle, commentId, skip = []) {
+    mentionsIn(text).forEach((n) => {
+      const u = Object.values(data.users).find((x) => x.username.toLowerCase() === n);
+      if (!u || u.uid === me.uid || skip.includes(u.uid)) return;
+      data.notifications = data.notifications || {};
+      (data.notifications[u.uid] = data.notifications[u.uid] || []).push({
+        id: newId(), type: "mention", fromName: me.username, postId,
+        postTitle: String(postTitle || "").slice(0, 120), commentId, createdAt: Date.now(), read: false,
+      });
+    });
   }
   function emit() {
     listeners.forEach((fn) => fn());
@@ -1507,6 +1584,35 @@ function createDemoBackend() {
     async removeScore(game, id) {
       need();
       if (data.scores && data.scores[game]) { delete data.scores[game][String(id)]; save(); }
+    },
+
+    async userStats(name) {
+      const n = String(name).toLowerCase();
+      return {
+        posts: data.posts.filter((p) => p.authorName.toLowerCase() === n).length,
+        comments: data.comments.filter((c) => c.authorName.toLowerCase() === n).length,
+      };
+    },
+
+    async loadQotd(day) {
+      return clone(Object.values((data.qotd || {})[day] || {}).sort((a, b) => b.createdAt - a.createdAt));
+    },
+
+    async answerQotd(day, text) {
+      const m = need();
+      const t = String(text || "").trim();
+      if (!t) throw fail("Napiši odgovor.");
+      if (t.length > 200) throw fail("Odgovor može imati najviše 200 znakova.");
+      data.qotd = data.qotd || {};
+      (data.qotd[day] = data.qotd[day] || {})[m.uid] = { id: m.uid, name: m.username, text: t, createdAt: Date.now() };
+      save();
+    },
+
+    async deleteQotd(day, uid) {
+      const m = need();
+      if (uid !== m.uid && !m.isAdmin) throw fail("Nemaš dozvolu za ovu radnju.");
+      if (data.qotd && data.qotd[day]) delete data.qotd[day][uid];
+      save();
     },
 
     async searchUsers(text) {
@@ -1813,6 +1919,7 @@ function createDemoBackend() {
         data.images[post.imageId] = image;
       }
       data.posts.push(post);
+      demoMentions(`${p.title} ${p.body || ""}`, m, post.id, p.title, "");
       save();
       return post.id;
     },
@@ -1844,6 +1951,7 @@ function createDemoBackend() {
           postTitle: String(postTitle || "").slice(0, 120), commentId: c.id, createdAt: Date.now(), read: false,
         });
       });
+      demoMentions(text, m, postId, postTitle, c.id, cleanNotify(notify, m.uid).map((t) => t.uid));
       data.comments.push(c);
       post.commentCount += 1;
       save();

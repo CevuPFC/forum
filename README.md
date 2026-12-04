@@ -151,6 +151,14 @@ Na profilu (i u privatnoj poruci) dugme „Blokiraj“ stavlja korisnika na tvoj
 
 Autor na svojoj objavi ima dugme „Izmeni“ (naslov, tekst, link). Forum i slika ostaju isti, a pored objave piše „izmenjeno“.
 
+## @spominjanje, nivoi i Pitanje dana
+
+- **@spominjanje:** napiši `@ime` u objavi ili komentaru. Ime postaje link na profil, a ta osoba dobija notifikaciju u zvoncetu, i na telefon ako je uključila push.
+- **Nivoi i bedževi:** na profilu se vidi nivo (od 🌱 Novajlija do 👑 Glas Glasa), traka napretka i bedževi. XP se računa ovako: tema 10, komentar 3, svaki glas na tvojim objavama 2. Ništa se posebno ne upisuje u bazu, sve se računa iz objava i komentara.
+- **Pitanje dana:** na vrhu „Sve objave“ svaki dan je novo pitanje (lista je u `app.js`, konstanta `QOTD`, možeš da dopišeš svoja). Svako ima jedan odgovor dnevno i može da ga izmeni. Odgovori se čuvaju u `qotd/{dan}/answers`, a briše ih autor ili moderator.
+
+Posle ove verzije objavi nova `firestore.rules` (dodati su `mention` i `qotd`). Ako koristiš push, ponovo otpremi i `glas-push` jer sada šalje i spominjanja.
+
 ## Push obaveštenja na telefonu (besplatno)
 
 Obaveštenja stižu i kad je Glas zatvoren: za novu poruku u četu, za igru (poziv, prihvaćen poziv, tvoj potez) i za komentar ili odgovor na tvoju objavu. Svako ih uključuje sam: zvonce → **📱 Obaveštenja na telefonu**, i tu bira šta želi.
