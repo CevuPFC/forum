@@ -33,6 +33,8 @@
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 //  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
 //  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
+//  pushAvailable() -> "ok"|"config"|"browser"|"ios", pushState() -> {on, denied, prefs}, enablePush(prefs), disablePush(), setPushPrefs(prefs)
+//                                     (obaveštenja na telefonu; šalje ih server iz foldera glas-push)
 
 import { COMMUNITIES, FORUM_LIMITS, isBuiltin, slugify } from "./communities.js";
 import { buildSeed } from "./seed.js";
@@ -45,11 +47,11 @@ export const CHAT_DAYS = 7; // poruke u četu se brišu posle ovoliko dana
 export const ONLINE_GAMES = ["sah", "iksoks"];
 export const LIMITS = { title: 150, body: 5000, url: 500, comment: 2000, reason: 300 };
 
-export async function createBackend(config) {
+export async function createBackend(config, push) {
   const configured = Boolean(config && config.apiKey && config.projectId);
   if (!configured) return createDemoBackend();
   try {
-    return await createFirebaseBackend(config);
+    return await createFirebaseBackend(config, push || {});
   } catch (err) {
     console.error("Firebase nije učitan:", err);
     const demo = createDemoBackend();
@@ -251,7 +253,7 @@ function validateRegistration({ username, email, password }) {
 /* Firebase                                                            */
 /* ------------------------------------------------------------------ */
 
-async function createFirebaseBackend(config) {
+async function createFirebaseBackend(config, pushCfg) {
   const [appMod, authMod, fs] = await Promise.all([
     import(CDN + "firebase-app.js"),
     import(CDN + "firebase-auth.js"),
@@ -262,7 +264,7 @@ async function createFirebaseBackend(config) {
   const db = fs.getFirestore(app);
   const {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
-    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId,
+    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField,
   } = fs;
 
   const toMs = (v) =>
@@ -323,6 +325,78 @@ async function createFirebaseBackend(config) {
     return { uid: user.uid, username: "nepoznato", isAdmin };
   }
 
+  /* ---------------- Push obaveštenja ---------------- */
+  const PUSH_KEY = "glas.pushKey";
+  const PUSH_PREFS = { messages: true, games: true, comments: true };
+  const pushServer = String(pushCfg.server || "").trim().replace(/\/+$/, "");
+  const pushConfigured = Boolean(pushServer && pushCfg.vapidKey);
+  let messagingMod = null;
+
+  // Javi push serveru šta se desilo (samo ID-jeve). Greška ovde nikad ne kvari samu radnju.
+  function pushNotify(ev) {
+    if (!pushServer || !auth.currentUser) return;
+    auth.currentUser.getIdToken()
+      .then((token) => fetch(pushServer + "/api/notify", {
+        method: "POST", keepalive: true,
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(ev),
+      }))
+      .catch((e) => console.warn("Push nije poslat:", e && e.message));
+  }
+
+  function pushAvailable() {
+    if (!pushConfigured) return "config";
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    const standalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
+    if (ios && !standalone) return "ios";
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "browser";
+    return "ok";
+  }
+
+  async function sha(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].slice(0, 12).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function messagingToken() {
+    if (!messagingMod) messagingMod = await import(CDN + "firebase-messaging.js");
+    if (!(await messagingMod.isSupported())) throw fail("Ovaj pregledač ne podržava obaveštenja.");
+    const messaging = messagingMod.getMessaging(app);
+    const reg = await navigator.serviceWorker.register("sw.js");
+    await navigator.serviceWorker.ready;
+    const token = await messagingMod.getToken(messaging, { vapidKey: pushCfg.vapidKey, serviceWorkerRegistration: reg });
+    if (!token) throw fail("Pregledač nije dao dozvolu za obaveštenja.");
+    return { token, messaging };
+  }
+
+  // Sačuva token ovog uređaja (najviše 10 uređaja po nalogu; najstariji se izbacuje).
+  async function saveToken(uid, token, prefs) {
+    const key = await sha(token);
+    const ref = doc(db, "push", uid);
+    const snap = await getDoc(ref);
+    const tokens = (snap.exists() && snap.data().tokens) || {};
+    const patch = { [key]: { t: token, at: Date.now() } };
+    const others = Object.entries(tokens).filter(([k]) => k !== key).sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+    others.slice(0, Math.max(0, others.length - 9)).forEach(([k]) => { patch[k] = deleteField(); });
+    const data = { tokens: patch, updatedAt: serverTimestamp() };
+    if (prefs || !snap.exists() || !snap.data().prefs) data.prefs = { ...PUSH_PREFS, ...(snap.exists() ? snap.data().prefs : {}), ...(prefs || {}) };
+    await setDoc(ref, data, { merge: true });
+    localStorage.setItem(PUSH_KEY, key);
+  }
+
+  async function removeThisDevice(uid) {
+    const key = localStorage.getItem(PUSH_KEY);
+    if (!key) return;
+    localStorage.removeItem(PUSH_KEY);
+    await setDoc(doc(db, "push", uid), { tokens: { [key]: deleteField() } }, { merge: true }).catch(() => {});
+  }
+
+  // Token ume da se promeni; kad se korisnik vrati, tiho ga osveži.
+  function refreshPush(uid) {
+    if (pushAvailable() !== "ok" || Notification.permission !== "granted" || !localStorage.getItem(PUSH_KEY)) return;
+    messagingToken().then(({ token }) => saveToken(uid, token)).catch((e) => console.warn("Push token:", e && e.message));
+  }
+
   authMod.onAuthStateChanged(auth, async (user) => {
     if (registering) return;
     try {
@@ -333,6 +407,7 @@ async function createFirebaseBackend(config) {
     }
     authReady = true;
     emitAuth();
+    if (profile && profile.emailVerified !== false) refreshPush(profile.uid);
   });
 
   const watch = (q, mapper, cb, errCb) =>
@@ -397,7 +472,87 @@ async function createFirebaseBackend(config) {
     },
 
     async logout() {
+      // Na deljenom uređaju sledeći korisnik ne sme da dobija tuđa obaveštenja.
+      if (profile) await removeThisDevice(profile.uid);
       await authMod.signOut(auth);
+    },
+
+    pushAvailable,
+
+    async pushState() {
+      const me = need();
+      const denied = "Notification" in window && Notification.permission === "denied";
+      let data = {};
+      try {
+        const snap = await getDoc(doc(db, "push", me.uid));
+        if (snap.exists()) data = snap.data();
+      } catch (e) {
+        throw friendlyError(e);
+      }
+      const key = localStorage.getItem(PUSH_KEY);
+      const on = Boolean(key && data.tokens && data.tokens[key]) && "Notification" in window && Notification.permission === "granted";
+      return { on, denied, prefs: { ...PUSH_PREFS, ...(data.prefs || {}) } };
+    },
+
+    async enablePush(prefs) {
+      const me = needVerified();
+      const why = pushAvailable();
+      if (why === "config") throw fail("Push još nije podešen: u firebase-config.js popuni pushConfig (uputstvo u README.md).");
+      if (why === "ios") throw fail("Na iPhone-u prvo dodaj Glas na početni ekran (Podeli → Dodaj na početni ekran), pa ga otvori odatle.");
+      if (why === "browser") throw fail("Ovaj pregledač ne podržava obaveštenja. Probaj Chrome.");
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw fail("Obaveštenja su blokirana. Dozvoli ih u podešavanjima pregledača za ovaj sajt, pa probaj ponovo.");
+      try {
+        const { token } = await messagingToken();
+        await saveToken(me.uid, token, prefs);
+      } catch (e) {
+        console.error(e);
+        if (e && e.code === "permission-denied") throw fail("Nije sačuvano. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw e && e.userFacing ? e : fail("Uključivanje nije uspelo: " + ((e && e.message) || "nepoznata greška"));
+      }
+    },
+
+    async disablePush() {
+      const me = need();
+      try {
+        if (messagingMod) await messagingMod.deleteToken(messagingMod.getMessaging(app)).catch(() => {});
+        await removeThisDevice(me.uid);
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Probno obaveštenje samom sebi, da se proveri da li je sve podešeno.
+    async testPush() {
+      need();
+      if (!pushServer) throw fail("U firebase-config.js nije upisana adresa push servera.");
+      let res;
+      try {
+        const token = await auth.currentUser.getIdToken();
+        res = await fetch(pushServer + "/api/notify", {
+          method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "test" }),
+        });
+      } catch (e) {
+        throw fail("Push server ne odgovara. Proveri pushConfig.server i ALLOWED_ORIGIN na Vercel-u.");
+      }
+      const out = await res.json().catch(() => ({}));
+      if (out.error === "config") throw fail("Na Vercel-u FIREBASE_SERVICE_ACCOUNT nije dobro upisan.");
+      if (out.error === "origin") throw fail("ALLOWED_ORIGIN na Vercel-u se ne poklapa sa adresom sajta.");
+      if (!res.ok) throw fail("Push server je vratio grešku (" + res.status + ").");
+      if (out.dup) return "Probno obaveštenje može jednom u minuti.";
+      return out.sent ? "Poslato! Stiže za par sekundi." : "Server radi, ali ne nalazi ovaj uređaj. Isključi pa uključi obaveštenja.";
+    },
+
+    async setPushPrefs(prefs) {
+      const me = need();
+      const clean = {};
+      Object.keys(PUSH_PREFS).forEach((k) => { if (typeof prefs[k] === "boolean") clean[k] = prefs[k]; });
+      try {
+        await setDoc(doc(db, "push", me.uid), { prefs: clean, updatedAt: serverTimestamp() }, { merge: true });
+      } catch (e) {
+        throw friendlyError(e);
+      }
     },
 
     subscribePosts(cb, errCb) {
@@ -719,6 +874,7 @@ async function createFirebaseBackend(config) {
           ...newMatchFields(me, game, snap.data().uid, name),
           createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         });
+        pushNotify({ kind: "invite", matchId: ref.id });
         return ref.id;
       } catch (e) {
         if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
@@ -733,15 +889,17 @@ async function createFirebaseBackend(config) {
       if (!status) return;
       try {
         await updateDoc(doc(db, "matches", id), { status, updatedAt: serverTimestamp() });
+        if (status === "active") pushNotify({ kind: "accept", matchId: id });
       } catch (e) {
         throw friendlyError(e);
       }
     },
 
     async playMatch(id, { moves, status, result, turnUid }) {
-      need();
+      const me = need();
       try {
         await updateDoc(doc(db, "matches", id), { moves, status, result, turnUid, updatedAt: serverTimestamp() });
+        if (status === "active" && turnUid !== me.uid) pushNotify({ kind: "turn", matchId: id });
       } catch (e) {
         throw friendlyError(e);
       }
@@ -888,12 +1046,14 @@ async function createFirebaseBackend(config) {
       if (!t) return;
       try {
         const batch = writeBatch(db);
-        batch.set(doc(collection(db, "chats", cid, "messages")), {
+        const msgRef = doc(collection(db, "chats", cid, "messages"));
+        batch.set(msgRef, {
           authorId: me.uid, authorName: me.username, text: t, createdAt: serverTimestamp(),
           expiresAt: Timestamp.fromMillis(Date.now() + CHAT_DAYS * 864e5),
         });
         batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t.slice(0, 60) });
         await batch.commit();
+        pushNotify({ kind: "message", chatId: cid, msgId: msgRef.id });
       } catch (e) {
         if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw friendlyError(e);
@@ -1089,6 +1249,7 @@ async function createFirebaseBackend(config) {
         });
         batch.update(doc(db, "posts", postId), { commentCount: increment(1) });
         await batch.commit();
+        pushNotify({ kind: "comment", commentId: ref.id });
         return ref.id;
       } catch (e) {
         throw friendlyError(e);
@@ -1238,6 +1399,14 @@ function createDemoBackend() {
       data.session = null;
       save();
     },
+
+    // Push obaveštenja rade samo sa pravim Firebase-om.
+    pushAvailable: () => "demo",
+    async pushState() { return { on: false, denied: false, prefs: { messages: true, games: true, comments: true } }; },
+    async enablePush() { throw fail("Obaveštenja na telefonu rade samo kad je povezan Firebase."); },
+    async disablePush() {},
+    async testPush() { return ""; },
+    async setPushPrefs() {},
 
     subscribePosts(cb) {
       return sub(sortedPosts, cb);

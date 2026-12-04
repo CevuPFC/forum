@@ -151,6 +151,21 @@ Na profilu (i u privatnoj poruci) dugme „Blokiraj“ stavlja korisnika na tvoj
 
 Autor na svojoj objavi ima dugme „Izmeni“ (naslov, tekst, link). Forum i slika ostaju isti, a pored objave piše „izmenjeno“.
 
+## Push obaveštenja na telefonu (besplatno)
+
+Obaveštenja stižu i kad je Glas zatvoren: za novu poruku u četu, za igru (poziv, prihvaćen poziv, tvoj potez) i za komentar ili odgovor na tvoju objavu. Svako ih uključuje sam: zvonce → **📱 Obaveštenja na telefonu**, i tu bira šta želi.
+
+Kako radi: Glas pošalje malom serveru na Vercel-u samo ID onoga što se desilo. Server proveri u bazi da je to stvarno uradio prijavljeni korisnik, napravi tekst i pošalje ga preko Firebase Cloud Messaging-a. Firebase ostaje na besplatnom Spark planu, a Vercel Hobby je besplatan i ne traži karticu. Kod servera je u posebnom folderu **glas-push** (vidi njegov README).
+
+Podešavanje u kratkim crtama:
+1. Firebase konzola → Project settings → Cloud Messaging → Web Push certificates → **Generate key pair**. Ključ upiši u `pushConfig.vapidKey` u `firebase-config.js`.
+2. Project settings → Service accounts → **Generate new private key**. Taj JSON je tajna: ide samo na Vercel, nikad na GitHub.
+3. Postavi glas-push na Vercel sa promenljivama `FIREBASE_SERVICE_ACCOUNT` (ceo JSON) i `ALLOWED_ORIGIN` (`https://cevupfc.github.io`).
+4. Adresu servera (npr. `https://glas-push.vercel.app`) upiši u `pushConfig.server`.
+5. Objavi nova `firestore.rules` (dodata je kolekcija `push`).
+
+Ograničenja: na iPhone-u obaveštenja rade samo kad je Glas dodat na početni ekran (iOS 16.4+). Vercel Hobby je za nekomercijalne projekte.
+
 ## Instalacija kao aplikacija (PWA i APK)
 
 Sajt ima `manifest.json`, `sw.js` i ikonice u folderu `icons/`, pa može da se instalira kao aplikacija.

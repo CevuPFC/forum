@@ -19,3 +19,12 @@ export const settings = {
   // za kolekcije posts i comments.
   requireLoginToRead: false,
 };
+
+// Obaveštenja na telefonu (push). Uputstvo: README.md, deo „Push obaveštenja“.
+// Dok je bilo koje polje prazno, dugme za uključivanje samo objasni da push nije podešen.
+export const pushConfig = {
+  // Firebase konzola > Project settings > Cloud Messaging > Web Push certificates > Key pair
+  vapidKey: "BFG9SMcYU6JRkawNpVpOFwHia2imX8SYc76dIEXxns9Zg4o3L2856H8IURyy0eY7da1wR5QdCxzQlsHz8KsMDsU",
+  // Adresa tvog Vercel servera, npr. https://glas-push.vercel.app (bez / na kraju)
+  server: "https://glas-push.vercel.app",
+};

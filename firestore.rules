@@ -184,6 +184,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Push obaveštenja: push/{uid} = uređaji korisnika (tokens) i šta želi da prima (prefs).
+    // Čita i menja samo vlasnik. Push server (Vercel) čita preko Admin ključa, koji ova pravila ne ograničavaju.
+    // Kolekcija pushLog je samo za server (sprečava duplikate), pa za nju nema pravila: aplikacija je ne vidi.
+    match /push/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt'])
+        && request.resource.data.tokens is map && request.resource.data.tokens.size() <= 10
+        && (!('prefs' in request.resource.data) || (request.resource.data.prefs is map
+            && request.resource.data.prefs.keys().hasOnly(['messages', 'games', 'comments'])));
+    }
+
     match /users/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn() && request.auth.uid == uid

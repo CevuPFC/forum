@@ -1,4 +1,5 @@
-import { firebaseConfig, settings } from "./firebase-config.js";
+import * as siteConfig from "./firebase-config.js";
+const { firebaseConfig, settings } = siteConfig;
 import { COMMUNITIES, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
@@ -1298,6 +1299,7 @@ function closeDialog() {
 function notifsDialog() {
   const list = state.notifs;
   openDialog(`<h2>Notifikacije</h2>
+    <button class="btn wide push-entry" type="button" data-action="push-settings">📱 Obaveštenja na telefonu</button>
     ${list.length
       ? `<ul class="notif-list">${list.map((n) => `<li><a href="#/p/${esc(n.postId)}" data-notif="${esc(n.id)}" class="${n.read ? "" : "unread"}">
           <span class="notif-text"><b>${esc(n.fromName)}</b> ${n.type === "reply" ? "je odgovorio na tvoj komentar u" : "je komentarisao tvoju objavu"} „${esc(n.postTitle)}“</span>
@@ -1311,6 +1313,45 @@ function notifsDialog() {
     </div>`);
   $("#dlg").dataset.kind = "notifs";
 }
+
+const PUSH_LABELS = { messages: "Poruke u četovima", games: "Igre: poziv, prihvaćen poziv i tvoj potez", comments: "Komentari na tvoje objave i odgovori" };
+const PUSH_WHY = {
+  config: "Push još nije podešen na ovom sajtu: u firebase-config.js treba popuniti pushConfig (uputstvo je u README.md).",
+  ios: "Na iPhone-u prvo dodaj Glas na početni ekran (Podeli → Dodaj na početni ekran) i otvori ga sa ikonice.",
+  browser: "Ovaj pregledač ne podržava obaveštenja. Probaj Chrome.",
+  demo: "Obaveštenja na telefonu rade samo kad je povezan Firebase.",
+};
+
+async function pushDialog() {
+  if (needLogin("Prijavi se da uključiš obaveštenja na telefonu.")) return;
+  openDialog(`<h2>Obaveštenja na telefonu</h2><p>Učitavam…</p>`);
+  $("#dlg").dataset.kind = "push";
+  let st = { on: false, denied: false, prefs: { messages: true, games: true, comments: true } };
+  try { st = await backend.pushState(); } catch (e) { toast(e.message); }
+  if (!$("#dlg").open || $("#dlg").dataset.kind !== "push") return;
+  const why = PUSH_WHY[backend.pushAvailable()] || "";
+  const note = why || (st.denied ? "Obaveštenja su blokirana u pregledaču. Klikni na katanac pored adrese sajta → Obaveštenja → Dozvoli, pa osveži stranicu." : "");
+  openDialog(`<h2>Obaveštenja na telefonu</h2>
+    <p>Stižu i kad je Glas zatvoren: na zaključanom ekranu i u traci sa obaveštenjima.</p>
+    ${note ? `<p class="note">${esc(note)}</p>` : ""}
+    <p>Na ovom uređaju: <b>${st.on ? "uključena ✅" : "isključena"}</b></p>
+    <h3 style="font-size:1rem;margin:16px 0 8px">Šta da stiže</h3>
+    ${Object.keys(PUSH_LABELS).map((k) => `<label class="check"><input type="checkbox" data-push-pref="${k}"${st.prefs[k] ? " checked" : ""}> ${PUSH_LABELS[k]}</label>`).join("")}
+    <p style="font-size:.85rem;color:var(--ink-3)">Izbor važi za sve tvoje uređaje.</p>
+    <div class="row" style="flex-wrap:wrap">
+      ${why ? "" : st.on
+        ? `<button class="btn" type="button" data-action="push-test">Pošalji probno</button><button class="btn" type="button" data-action="push-off">Isključi ovde</button>`
+        : `<button class="btn btn-primary" type="button" data-action="push-on">Uključi na ovom uređaju</button>`}
+      <button class="btn" type="button" data-action="close-dialog">Zatvori</button>
+    </div>`);
+  $("#dlg").dataset.kind = "push";
+}
+
+const pushPrefsFromDialog = () => {
+  const prefs = {};
+  document.querySelectorAll("#dlg [data-push-pref]").forEach((c) => { prefs[c.dataset.pushPref] = c.checked; });
+  return prefs;
+};
 
 function forumsDialog() {
   const r = state.route;
@@ -1588,6 +1629,19 @@ async function runAction(el) {
       return forumDialog();
     case "pick-emoji": { const i = document.getElementById("forum-emoji"); if (i) i.value = v; return; }
     case "notifs": return notifsDialog();
+    case "push-settings": return pushDialog();
+    case "push-on":
+      el.disabled = true;
+      try { await backend.enablePush(pushPrefsFromDialog()); toast("Obaveštenja su uključena"); } catch (e) { toast(e.message); }
+      return pushDialog();
+    case "push-off":
+      try { await backend.disablePush(); toast("Obaveštenja su isključena na ovom uređaju"); } catch (e) { toast(e.message); }
+      return pushDialog();
+    case "push-test":
+      el.disabled = true;
+      try { toast(await backend.testPush()); } catch (e) { toast(e.message); }
+      el.disabled = false;
+      return;
     case "notif-delete":
       try { await backend.deleteNotifications([id]); } catch (e) { toast(e.message); }
       return;
@@ -1886,6 +1940,7 @@ function bindEvents() {
   document.addEventListener("change", (e) => {
     const t = e.target;
     if (t.dataset && t.dataset.draft) state.draft[t.dataset.draft] = t.value;
+    if (t.dataset && t.dataset.pushPref) backend.setPushPrefs(pushPrefsFromDialog()).then(() => toast("Sačuvano"), (err) => toast(err.message));
   });
 
   // Slika koja se ne učita ne sme da ostavi prazan okvir.
@@ -1937,7 +1992,7 @@ async function init() {
   state.route = parseRoute();
   render();
 
-  backend = await createBackend(firebaseConfig);
+  backend = await createBackend(firebaseConfig, siteConfig.pushConfig);
   renderBanner();
 
   backend.onAuth((user) => {
