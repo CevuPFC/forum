@@ -880,3 +880,15 @@ input[type="text"], input[type="email"], input[type="password"], input[type="url
 @keyframes dm-rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .level-emoji, .level-bar i, .qotd-list li { animation: none; } }
 .qotd-admin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ink-2); font-size: .84rem; margin: -4px 0 12px; }
+
+/* ---------- Telefon: ništa ne sme da bude šire od ekrana ---------- */
+html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbog skrivenog panela desno */
+#photo-error:empty { display: none; }
+.level-card { margin-top: 0; }
+@media (max-width: 760px) {
+  .topbar-inner { padding-left: 12px; padding-right: 12px; }
+  .topbar-actions { gap: 6px; min-width: 0; }
+  .user-link { padding: 2px; }
+  .user-link .user-name { display: none; } /* na telefonu samo slika; profil je i dalje na klik */
+  .brand-name { font-size: 1.5rem; }
+}

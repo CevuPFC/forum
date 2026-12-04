@@ -647,7 +647,7 @@ function renderAuthBox() {
     const unread = unreadCount();
     box.innerHTML = `${newBtn}
       <button class="icon-btn bell" type="button" data-action="notifs" aria-label="Notifikacije${unread ? `, ${unread} nepročitanih` : ""}">${bellIcon}${unread ? `<span class="bell-badge">${unread > 9 ? "9+" : unread}</span>` : ""}</button>
-      <a class="user-link" href="#/u/${enc(state.user.username)}">${avatar(state.user.username, "sm")}${esc(state.user.username)}</a>
+      <a class="user-link" href="#/u/${enc(state.user.username)}">${avatar(state.user.username, "sm")}<span class="user-name">${esc(state.user.username)}</span></a>
       <button class="btn hide-sm" type="button" data-action="logout">Odjavi se</button>`;
   } else {
     box.innerHTML = `${newBtn}
