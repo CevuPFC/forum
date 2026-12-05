@@ -3,6 +3,7 @@ const { firebaseConfig, settings } = siteConfig;
 import { COMMUNITIES, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
+import { isNative, APK_URL, initNative } from "./native.js";
 import { mountGames, unmountGames, gameName } from "./games.js";
 import { mountChat, unmountChat, chatUnread } from "./chat.js";
 
@@ -1452,10 +1453,13 @@ async function pushDialog() {
   try { st = await backend.pushState(); } catch (e) { toast(e.message); }
   if (!$("#dlg").open || $("#dlg").dataset.kind !== "push") return;
   const why = PUSH_WHY[backend.pushAvailable()] || "";
-  const note = why || (st.denied ? "Obaveštenja su blokirana u pregledaču. Klikni na katanac pored adrese sajta → Obaveštenja → Dozvoli, pa osveži stranicu." : "");
+  const note = why || (st.denied ? (isNative
+    ? "Obaveštenja su isključena za aplikaciju. Podešavanja telefona → Aplikacije → Glas → Obaveštenja → uključi."
+    : "Obaveštenja su blokirana u pregledaču. Klikni na katanac pored adrese sajta → Obaveštenja → Dozvoli, pa osveži stranicu.") : "");
   openDialog(`<h2>Obaveštenja na telefonu</h2>
     <p>Stižu i kad je Glas zatvoren: na zaključanom ekranu i u traci sa obaveštenjima.</p>
     ${note ? `<p class="note">${esc(note)}</p>` : ""}
+    ${!isNative && /android/i.test(navigator.userAgent) ? `<p class="note">📱 Imaš Android? <a href="${APK_URL}">Preuzmi Glas aplikaciju</a>: obaveštenja tamo rade najpouzdanije.</p>` : ""}
     <p>Na ovom uređaju: <b>${st.on ? "uključena ✅" : "isključena"}</b></p>
     <h3 style="font-size:1rem;margin:16px 0 8px">Šta da stiže</h3>
     ${Object.keys(PUSH_LABELS).map((k) => `<label class="check"><input type="checkbox" data-push-pref="${k}"${st.prefs[k] ? " checked" : ""}> ${PUSH_LABELS[k]}</label>`).join("")}
@@ -2152,6 +2156,7 @@ async function init() {
   render();
 
   backend = await createBackend(firebaseConfig, siteConfig.pushConfig);
+  initNative().catch((e) => console.warn("Aplikacija:", e && e.message));
   renderBanner();
 
   backend.onAuth((user) => {

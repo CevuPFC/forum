@@ -29,7 +29,9 @@
   <script src="customize.js"></script>
   <script>
     // Service worker: instalacija kao aplikacija + rad bez interneta za već otvoren sajt.
-    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    // U Android aplikaciji bez njega: keširana strana ne bi dobila vezu sa telefonom (obaveštenja).
+    var inApp = window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform();
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !inApp) {
       window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
     }
   </script>

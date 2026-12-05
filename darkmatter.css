@@ -892,3 +892,7 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
   .user-link .user-name { display: none; } /* na telefonu samo slika; profil je i dalje na klik */
   .brand-name { font-size: 1.5rem; }
 }
+
+/* Android aplikacija (i iPhone sa ikonice): gornja traka i panel ne idu ispod sata i baterije */
+.topbar { padding-top: env(safe-area-inset-top); }
+.dm-drawer { padding-top: env(safe-area-inset-top); }

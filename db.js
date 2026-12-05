@@ -41,6 +41,7 @@
 
 import { COMMUNITIES, FORUM_LIMITS, isBuiltin, slugify } from "./communities.js";
 import { buildSeed } from "./seed.js";
+import { isNative, nativePlugins } from "./native.js";
 
 const FIREBASE_VERSION = "10.12.2";
 const CDN = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
@@ -357,7 +358,7 @@ async function createFirebaseBackend(config, pushCfg) {
   }
 
   const pushServer = String(pushCfg.server || "").trim().replace(/\/+$/, "");
-  const pushConfigured = Boolean(pushServer && pushCfg.vapidKey);
+  const pushConfigured = Boolean(pushServer && (pushCfg.vapidKey || isNative)); // aplikaciji ne treba vapidKey
   let messagingMod = null;
 
   // Javi push serveru šta se desilo (samo ID-jeve). Greška ovde nikad ne kvari samu radnju.
@@ -374,6 +375,7 @@ async function createFirebaseBackend(config, pushCfg) {
 
   function pushAvailable() {
     if (!pushConfigured) return "config";
+    if (isNative) return "ok";
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const standalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
     if (ios && !standalone) return "ios";
@@ -397,13 +399,41 @@ async function createFirebaseBackend(config, pushCfg) {
     return { token, messaging };
   }
 
+  // U Android aplikaciji token daje sam telefon (Firebase u aplikaciji), ne pregledač.
+  async function nativeToken(ask) {
+    const { Push } = await nativePlugins();
+    let perm = await Push.checkPermissions();
+    if (perm.receive !== "granted" && ask) perm = await Push.requestPermissions();
+    if (perm.receive !== "granted") throw fail("Obaveštenja su isključena. Uključi ih u Podešavanja → Aplikacije → Glas → Obaveštenja.");
+    await Push.createChannel({ id: "glas", name: "Glas", importance: 4 }).catch(() => {});
+    let finish;
+    const result = new Promise((res, rej) => { finish = { res, rej }; });
+    const subs = await Promise.all([
+      Push.addListener("registration", (t) => finish.res(t.value)),
+      Push.addListener("registrationError", (e) => finish.rej(fail("Telefon nije dao token: " + ((e && e.error) || "greška")))),
+    ]);
+    const timer = setTimeout(() => finish.rej(fail("Telefon nije odgovorio. Proveri internet i probaj ponovo.")), 20000);
+    try {
+      await Push.register();
+      return await result;
+    } finally {
+      clearTimeout(timer);
+      subs.forEach((h) => h.remove());
+    }
+  }
+
+  async function permission() {
+    if (isNative) return (await (await nativePlugins()).Push.checkPermissions().catch(() => ({}))).receive;
+    return "Notification" in window ? Notification.permission : "";
+  }
+
   // Sačuva token ovog uređaja (najviše 10 uređaja po nalogu; najstariji se izbacuje).
   async function saveToken(uid, token, prefs) {
     const key = await sha(token);
     const ref = doc(db, "push", uid);
     const snap = await getDoc(ref);
     const tokens = (snap.exists() && snap.data().tokens) || {};
-    const patch = { [key]: { t: token, at: Date.now() } };
+    const patch = { [key]: { t: token, at: Date.now(), ...(isNative ? { a: 1 } : {}) } }; // a: 1 = Android aplikacija
     const others = Object.entries(tokens).filter(([k]) => k !== key).sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
     others.slice(0, Math.max(0, others.length - 9)).forEach(([k]) => { patch[k] = deleteField(); });
     const data = { tokens: patch, updatedAt: serverTimestamp() };
@@ -421,8 +451,9 @@ async function createFirebaseBackend(config, pushCfg) {
 
   // Token ume da se promeni; kad se korisnik vrati, tiho ga osveži.
   function refreshPush(uid) {
-    if (pushAvailable() !== "ok" || Notification.permission !== "granted" || !localStorage.getItem(PUSH_KEY)) return;
-    messagingToken().then(({ token }) => saveToken(uid, token)).catch((e) => console.warn("Push token:", e && e.message));
+    if (pushAvailable() !== "ok" || !localStorage.getItem(PUSH_KEY)) return;
+    const get = isNative ? nativeToken(false) : Notification.permission === "granted" ? messagingToken().then((r) => r.token) : null;
+    if (get) get.then((token) => saveToken(uid, token)).catch((e) => console.warn("Push token:", e && e.message));
   }
 
   authMod.onAuthStateChanged(auth, async (user) => {
@@ -509,7 +540,8 @@ async function createFirebaseBackend(config, pushCfg) {
 
     async pushState() {
       const me = need();
-      const denied = "Notification" in window && Notification.permission === "denied";
+      const perm = await permission();
+      const denied = perm === "denied";
       let data = {};
       try {
         const snap = await getDoc(doc(db, "push", me.uid));
@@ -518,7 +550,7 @@ async function createFirebaseBackend(config, pushCfg) {
         throw friendlyError(e);
       }
       const key = localStorage.getItem(PUSH_KEY);
-      const on = Boolean(key && data.tokens && data.tokens[key]) && "Notification" in window && Notification.permission === "granted";
+      const on = Boolean(key && data.tokens && data.tokens[key]) && perm === "granted";
       return { on, denied, prefs: { ...PUSH_PREFS, ...(data.prefs || {}) } };
     },
 
@@ -528,10 +560,10 @@ async function createFirebaseBackend(config, pushCfg) {
       if (why === "config") throw fail("Push još nije podešen: u firebase-config.js popuni pushConfig (uputstvo u README.md).");
       if (why === "ios") throw fail("Na iPhone-u prvo dodaj Glas na početni ekran (Podeli → Dodaj na početni ekran), pa ga otvori odatle.");
       if (why === "browser") throw fail("Ovaj pregledač ne podržava obaveštenja. Probaj Chrome.");
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") throw fail("Obaveštenja su blokirana. Dozvoli ih u podešavanjima pregledača za ovaj sajt, pa probaj ponovo.");
+      if (!isNative && (await Notification.requestPermission()) !== "granted")
+        throw fail("Obaveštenja su blokirana. Dozvoli ih u podešavanjima pregledača za ovaj sajt, pa probaj ponovo.");
       try {
-        const { token } = await messagingToken();
+        const token = isNative ? await nativeToken(true) : (await messagingToken()).token;
         await saveToken(me.uid, token, prefs);
       } catch (e) {
         console.error(e);
@@ -544,6 +576,7 @@ async function createFirebaseBackend(config, pushCfg) {
       const me = need();
       try {
         if (messagingMod) await messagingMod.deleteToken(messagingMod.getMessaging(app)).catch(() => {});
+        if (isNative) await (await nativePlugins()).Push.unregister().catch(() => {});
         await removeThisDevice(me.uid);
       } catch (e) {
         throw friendlyError(e);

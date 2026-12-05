@@ -119,6 +119,7 @@ Ovo je forum za maloletne učenike, pa razmisli o ovome pre otvaranja:
 | `games.js` | Igre: šah (interfejs), zmijice, Block Blast, iks-oks |
 | `chess-engine.js` | Šahovska pravila i računar (alfa-beta pretraga) |
 | `chat.js` | Četovi: spisak, privatne poruke, grupe |
+| `native.js` | Veza sa Android aplikacijom (glas-app): obaveštenja i dugme Nazad |
 | `seed.js` | Probne objave za demo režim |
 | `firebase-config.js` | Tvoja Firebase konfiguracija |
 | `firestore.rules` | Pravila baze (ko sme šta) |
@@ -179,6 +180,7 @@ Ograničenja: na iPhone-u obaveštenja rade samo kad je Glas dodat na početni e
 Sajt ima `manifest.json`, `sw.js` i ikonice u folderu `icons/`, pa može da se instalira kao aplikacija.
 
 - **Bez APK-a:** na telefonu otvori sajt u Chrome-u, tri tačke > „Instaliraj aplikaciju“ (ili „Dodaj na početni ekran“).
-- **APK:** otvori pwabuilder.com, unesi adresu sajta (npr. `https://cevupfc.github.io/forum/`), klikni Start pa Package for stores > Android. Skini zip, u njemu je `.apk` (za instalaciju direktno na telefon) i `.aab` (za Play Store). Sačuvaj ključ za potpisivanje (`signing.keystore` i lozinke) jer ti treba za svako ažuriranje APK-a.
+- **Prava Android aplikacija (preporučeno):** repo `glas-app` (Capacitor). GitHub sam pravi APK, a obaveštenja su prava Android obaveštenja. Uputstvo je u README.md tog repo-a. Za to na sajtu služi `native.js`: kad je Glas otvoren u aplikaciji, uzima token od telefona umesto od pregledača i podešava dugme Nazad. U pregledaču ne radi ništa. Na Android pregledaču, u prozoru „Obaveštenja na telefonu“ stoji link za preuzimanje aplikacije.
+- **APK preko PWABuilder-a (stariji način):** otvori pwabuilder.com, unesi adresu sajta (npr. `https://cevupfc.github.io/forum/`), klikni Start pa Package for stores > Android. Skini zip, u njemu je `.apk` (za instalaciju direktno na telefon) i `.aab` (za Play Store). Sačuvaj ključ za potpisivanje (`signing.keystore` i lozinke) jer ti treba za svako ažuriranje APK-a.
 - Aplikacija je uvek isti sajt: kad otpremiš nove fajlove na GitHub, vidi se nova verzija bez ponovne instalacije APK-a.
 - Ako je sajt u podfolderu (`/forum/`), APK će iznad aplikacije pokazati Chrome traku. Da nestane, sajt mora da bude na korenu domena (repozitorijum `cevupfc.github.io` ili sopstveni domen) i da se u koren stavi fajl `.well-known/assetlinks.json` koji PWABuilder generiše.
