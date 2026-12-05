@@ -299,8 +299,7 @@ a.pill:hover, button.pill:hover { border-color: var(--primary); text-decoration:
 .c-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 0; }
 .c-actions .pill { height: 30px; font-size: 0.85rem; padding: 0 10px; }
 .c-actions .pill.ghost { padding: 0 8px; }
-.comment.flat > .c-main > .children .comment { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
-.comment.flat > .c-main > .children .comment > .thread { display: none; }
+.c-head .reply-to { color: var(--ink-3); font-size: 0.8rem; }
 
 .reply-form { margin: 8px 0 4px; }
 .reply-form .row { display: flex; gap: 8px; margin-top: 8px; }

@@ -1098,11 +1098,16 @@ function buildCommentTree() {
     : (a, b) => b.score - a.score || a.createdAt - b.createdAt;
   Object.values(byParent).forEach((arr) => arr.sort(cmp));
 
-  const node = (c, depth) => {
+  // Posle MAX nivoa odgovori se više ne uvlače (inače na telefonu tekst ostane širok jedno slovo),
+  // nego idu jedan ispod drugog sa oznakom „↳ ime“ kome se odgovara.
+  const MAX = window.matchMedia("(max-width: 760px)").matches ? 3 : 6;
+  const node = (c, depth, replyTo) => {
     const kids = byParent[c.id] || [];
     const folded = state.collapsed.has(c.id);
+    const nest = depth + 1 < MAX;
     const my = state.myVotes[c.id] || 0;
-    const cls = ["comment", kids.length && !folded ? "" : "leaf", depth >= 5 ? "flat" : ""].filter(Boolean).join(" ");
+    const cls = ["comment", kids.length && !folded && nest ? "" : "leaf"].filter(Boolean).join(" ");
+    const parentName = c.deleted ? "[obrisano]" : c.authorName;
     const author = c.deleted ? "[obrisano]" : `<a class="author" href="#/u/${enc(c.authorName)}">${esc(c.authorName)}</a>${staffMark(c.authorName)}`;
     const av = c.deleted ? `<span class="avatar sm" style="background:var(--surface-2)" aria-hidden="true"></span>` : avatar(c.authorName, "sm");
 
@@ -1124,18 +1129,18 @@ function buildCommentTree() {
       const hidden = !c.deleted && isBlocked(c.authorName);
       content = `<div class="c-body prose ${c.deleted || hidden ? "removed" : ""}">${c.deleted ? "[obrisano]" : hidden ? "Komentar blokiranog korisnika je sakriven." : formatBody(c.body)}</div>
         ${actions}${replyForm}
-        <div class="children">${kids.map((k) => node(k, depth + 1)).join("")}</div>`;
+        <div class="children">${nest ? kids.map((k) => node(k, depth + 1)).join("") : ""}</div>`;
     }
 
     return `<div class="${cls}" id="c-${esc(c.id)}">
       <button class="thread" type="button" data-action="collapse" data-id="${esc(c.id)}" aria-label="${folded ? "Prikaži nit" : "Sakrij nit"}" aria-expanded="${!folded}">${av}</button>
       <div class="c-main">
-        <div class="c-head">${author}<time>${ago(c.createdAt)}</time>
+        <div class="c-head">${author}${replyTo ? `<span class="reply-to">↳ ${esc(replyTo)}</span>` : ""}<time>${ago(c.createdAt)}</time>
           ${folded ? `<button class="collapse-note" type="button" data-action="collapse" data-id="${esc(c.id)}">Prikaži komentar${kids.length ? ` i ${kids.length} ${kids.length === 1 ? "odgovor" : "odgovora"}` : ""}</button>` : ""}
         </div>
         ${content}
       </div>
-    </div>`;
+    </div>${!nest && !folded ? kids.map((k) => node(k, depth, parentName)).join("") : ""}`;
   };
 
   return (byParent.root || []).map((c) => node(c, 0)).join("");
