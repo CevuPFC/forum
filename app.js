@@ -1366,7 +1366,7 @@ function newPostView() {
       <span>${uploadsEnabled ? "Slika, video ili audio (nije obavezno)" : "Slika (nije obavezno)"}</span>
       <div class="upload-row">
         <label class="btn" for="np-file" tabindex="0">${uploadsEnabled ? "Dodaj fajl" : "Dodaj sliku"}</label>
-        <input id="np-file" type="file" accept="${uploadsEnabled ? "image/*,video/*,audio/*" : "image/*"}" hidden>
+        <input id="np-file" type="file" accept="${uploadsEnabled ? "image/*,video/*,audio/*,.mp3,.m4a,.wav,.ogg,.oga,.aac,.opus,.flac" : "image/*"}" hidden>
         <span class="upload-status" id="np-upload-status" aria-live="polite">${state.uploading ? "Otpremanje u toku…" : PICK_HINT()}</span>
       </div>
       <div id="np-preview">${draftPreview()}</div>
