@@ -896,3 +896,6 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
 /* Android aplikacija (i iPhone sa ikonice): gornja traka i panel ne idu ispod sata i baterije */
 .topbar { padding-top: env(safe-area-inset-top); }
 .dm-drawer { padding-top: env(safe-area-inset-top); }
+
+/* Linkovi u četu: vide se i na obojenom balončiću, i dugi linkovi se lome */
+.c-bubble a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }

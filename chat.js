@@ -270,7 +270,7 @@ function conversation(box, ctx, user, cid) {
       lastAuthor = m.authorId;
       out += `<div class="c-msg ${mine ? "mine" : "theirs"}" data-id="${esc(m.id)}">
         ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
-        <div class="c-bubble">${esc(m.text)}</div>
+        <div class="c-bubble">${ctx.format(m.text)}</div>
         <div class="c-meta"><time>${timeOf(m.createdAt)}</time>${mine
           ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
           : pendingReport === m.id

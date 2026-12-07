@@ -849,6 +849,7 @@ function chatView() {
     blocks: () => state.blocks,
     refresh: () => { renderSidebar(); renderBottomNav(); },
     toast,
+    format: formatBody,
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
   }, id);
   el.dataset.mounted = "1";
