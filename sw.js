@@ -1,7 +1,7 @@
 // Service worker za Glas: omogućava instalaciju kao aplikacije i prikazuje već viđeni sajt kad nema interneta.
 // Strategija: prvo mreža (da nova verzija sajta stigne odmah posle otpremanja na GitHub), a keš je rezerva.
 // Firebase, Cloudinary i drugi spoljni zahtevi se ne diraju.
-const CACHE = "glas-shell-v9-app";
+const CACHE = "glas-shell-v10-app";
 const SHELL = [
   "./", "index.html", "style.css", "darkmatter.css", "customize.js", "app.js", "db.js", "communities.js", "seed.js", "games.js", "chess-engine.js", "chat.js", "native.js",
   "firebase-config.js", "uploads-config.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png",

@@ -60,6 +60,10 @@ export function mountGames(root, game, ctx = {}) {
     <h1 class="g-title"><span aria-hidden="true">${g.emoji}</span> ${g.name}</h1>
     <div class="g-box"></div></div>`;
   const box = root.querySelector(".g-box");
+  if (BOARD_GAMES.includes(game)) { // akcione igre: bez slučajnog skrolovanja i povlačenja za osvežavanje
+    document.documentElement.classList.add("in-game");
+    onCleanup(() => document.documentElement.classList.remove("in-game"));
+  }
   const board = BOARD_GAMES.includes(game) ? mountBoard(root.querySelector(".g-wrap"), ctx, game) : null;
   ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, iksoks: mountTtt })[game](box, board);
 }

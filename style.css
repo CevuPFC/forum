@@ -812,3 +812,7 @@ label.btn { cursor: pointer; }
 .c-blocked li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .edited { color: var(--ink-3); font-size: 0.8rem; }
 .edited::before { content: "· "; }
+
+/* Zmijice i Blast: dodir u igri ne skroluje stranicu (tabela rezultata ispod ostaje skrolabilna) */
+.in-game, .in-game body { overscroll-behavior: none; }
+.in-game .g-box, .in-game .g-dpad button { touch-action: none; }
