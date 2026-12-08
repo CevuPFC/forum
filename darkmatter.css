@@ -956,3 +956,17 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
   .c-conv .c-send-t { display: none; }
   .c-conv .c-send-i { display: block; }
 }
+
+/* ---------- Lagan režim (slabiji uređaji): bez stakla, sjaja, animacija i zamućenja ---------- */
+
+:root[data-dm-lite="on"] *, :root[data-dm-lite="on"] *::before, :root[data-dm-lite="on"] *::after {
+  animation: none !important; transition: none !important;
+  box-shadow: none !important; text-shadow: none !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  filter: none !important; will-change: auto !important;
+}
+:root[data-dm-lite="on"] body::before { background-image: none !important; filter: none !important; transform: none; inset: 0; }
+:root[data-dm-lite="on"] #dm-fx, :root[data-dm-lite="on"] #dm-cursor { display: none !important; }
+/* paneli bez providnosti: ništa se ne meša sa pozadinom */
+:root[data-dm-lite="on"] { --dm-glass: 1; --surface: var(--dm-solid); --surface-2: color-mix(in srgb, var(--dm-solid), white 8%); }
+:root[data-dm-lite="on"] .feed .post:hover, :root[data-dm-lite="on"] .g-card:hover { transform: none; }

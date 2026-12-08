@@ -77,6 +77,7 @@
     font: "karla",
     density: "normal",
     motion: "full",
+    lite: null,             // null = automatski (slab uređaj), true/false = ručno
     speed: 100,
     fx: true,
     fxType: "snow",
@@ -121,7 +122,11 @@
   const hexToRgb = (hex) => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex); return m ? [1, 2, 3].map((i) => parseInt(m[i], 16)).join(" ") : null; };
   const rgbToHex = (rgb) => "#" + rgb.split(" ").map((x) => (+x).toString(16).padStart(2, "0")).join("");
   const reducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const motionOn = () => s.motion !== "off" && !reducedMotion();
+  // Slab uređaj: malo RAM-a, ili 4 jezgra ili manje na ekranu osetljivom na dodir (telefon/tablet).
+  const weak = () => (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4 && window.matchMedia("(pointer: coarse)").matches);
+  const liteOn = () => (s.lite === null ? !!weak() : !!s.lite);
+  const motionOn = () => s.motion !== "off" && !reducedMotion() && !liteOn();
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   /* ================================================================
@@ -159,6 +164,7 @@
     d.dmFont = s.font;
     d.dmDensity = s.density;
     d.dmMotion = s.motion;
+    d.dmLite = liteOn() ? "on" : "off";
     d.dmAvatar = s.avatarShape;
     d.dmTilt = s.tilt && motionOn() ? "on" : "off";
     d.dmBgmove = s.bgMove ? "on" : "off";
@@ -620,8 +626,9 @@
       opts.map(([v, label]) => '<button type="button" data-k="' + key + '" data-v="' + v + '" aria-pressed="' + (s[key] === v) + '">' + label + "</button>").join("") +
       "</div>";
   }
+  const swOn = (k) => (k === "lite" ? liteOn() : !!s[k]);
   function sw(key, label) {
-    return '<div class="dm-row"><span>' + label + '</span><label class="dm-switch"><input type="checkbox" data-k="' + key + '"' + (s[key] ? " checked" : "") +
+    return '<div class="dm-row"><span>' + label + '</span><label class="dm-switch"><input type="checkbox" data-k="' + key + '"' + (swOn(key) ? " checked" : "") +
       ' aria-label="' + esc(label) + '"><span></span></label></div>';
   }
   function colorRow(key, label, auto) {
@@ -681,6 +688,8 @@
       sec("Raspored na računaru", range("width") + range("sideWidth"));
     i = 0;
     p.animacije =
+      sec("Lagan režim", sw("lite", "Za slabije uređaje: bez stakla, sjaja, animacija i čestica") +
+        '<p class="dm-hint">Ako ti aplikacija zastaje na tabletu ili starijem telefonu, uključi ovo. Na slabijim uređajima je uključeno samo od sebe.</p>') +
       sec("Animacije", choice("motion", [["full", "Uključene"], ["off", "Isključene"]]) + range("speed")) +
       sec("Čestice u pozadini", sw("fx", "Prikaži čestice") + choice("fxType", FX) + range("fxAmount")) +
       sec("Efekti", sw("tilt", "Objave se naginju za mišem") + sw("cursor", "Svetlo i iskrice za kursorom") + sw("reveal", "Objave se pojavljuju pri skrolovanju"));
@@ -754,7 +763,7 @@
       const out = drawer.querySelector('[data-out="' + r.dataset.k + '"]');
       if (out) out.textContent = s[r.dataset.k] + r.dataset.unit;
     });
-    drawer.querySelectorAll('.dm-switch input').forEach((c) => { c.checked = !!s[c.dataset.k]; });
+    drawer.querySelectorAll('.dm-switch input').forEach((c) => { c.checked = swOn(c.dataset.k); });
     const cb = drawer.querySelector('.dm-bg[data-bg="custom"]');
     if (cb) cb.style.setProperty("--bgv", s.bgData || s.bgUrl ? bgCss("custom") : "linear-gradient(135deg,#1b2230,#0c0e12)");
   }
