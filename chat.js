@@ -211,6 +211,7 @@ function conversation(box, ctx, user, cid) {
   let addOpen = false;
   let menuOpen = false;
   let selId = "";
+  let replyTo = null; // { id, name, text } poruka na koju trenutno odgovaraš
   let headSig = "";
 
   box.innerHTML = `
@@ -291,8 +292,9 @@ function conversation(box, ctx, user, cid) {
       lastAuthor = m.authorId;
       out += `<div class="c-msg ${mine ? "mine" : "theirs"}${selId === m.id || pendingReport === m.id ? " sel" : ""}" data-id="${esc(m.id)}">
         ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
+        ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
         <div class="c-bubble">${ctx.format(m.text)}</div>
-        <div class="c-meta"><time>${timeOf(m.createdAt)}</time>${mine
+        <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
           ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
           : pendingReport === m.id
             ? `<button type="button" class="c-link danger" data-act="report-yes" data-id="${esc(m.id)}">Potvrdi prijavu</button><button type="button" class="c-link" data-act="report-no">Ne</button>`
@@ -301,6 +303,31 @@ function conversation(box, ctx, user, cid) {
     }
     return out;
   }
+
+  function setReply(m) {
+    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: String(m.text || "").replace(/\s+/g, " ").slice(0, 100) } : null;
+    selId = "";
+    const bar = body.querySelector(".c-replybar");
+    if (!bar) return;
+    bar.hidden = !replyTo;
+    bar.innerHTML = replyTo ? `<span>Odgovaraš na <b>${esc(replyTo.name)}</b>: ${esc(replyTo.text)}</span><button type="button" data-act="reply-x" aria-label="Otkaži odgovor">✕</button>` : "";
+    renderMsgs();
+    if (replyTo) body.querySelector("textarea").focus();
+  }
+
+  // prevlačenje poruke udesno = odgovor (kao u drugim aplikacijama za poruke)
+  let sw = null;
+  box.addEventListener("touchstart", (e) => {
+    const m = e.target.closest(".c-msg");
+    sw = m && e.touches.length === 1 ? { id: m.dataset.id, x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  box.addEventListener("touchend", (e) => {
+    if (!sw) return;
+    const t = e.changedTouches[0], dx = t.clientX - sw.x, dy = Math.abs(t.clientY - sw.y);
+    const m = msgs.find((x) => x.id === sw.id);
+    sw = null;
+    if (dx > 60 && dy < 30 && m) setReply(m);
+  }, { passive: true });
 
   function renderMsgs() {
     const el = body.querySelector(".c-msgs");
@@ -314,6 +341,7 @@ function conversation(box, ctx, user, cid) {
   function buildBody() {
     body.innerHTML = `
       <div class="c-msgs" role="log" aria-live="polite" aria-label="Poruke"></div>
+      <div class="c-replybar" hidden></div>
       <form class="c-send" data-cform="send" autocomplete="off">
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka" required></textarea>
         <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
@@ -365,7 +393,9 @@ function conversation(box, ctx, user, cid) {
       f.text.value = "";
       f.text.style.height = "auto";
       run(async () => {
-        try { await ctx.backend.sendMessage(cid, text); } catch (err) { f.text.value = text; throw err; }
+        const r = replyTo && { name: replyTo.name, text: replyTo.text };
+        setReply(null);
+        try { await ctx.backend.sendMessage(cid, text, r); } catch (err) { f.text.value = text; if (r) setReply({ ...r, id: "" }); throw err; }
       });
     } else if (f.dataset.cform === "add") {
       run(async () => {
@@ -406,6 +436,8 @@ function conversation(box, ctx, user, cid) {
     });
     else if (act === "hide") { hideChat(user.uid, cid); if (ctx.refresh) ctx.refresh(); location.hash = "#/cet"; }
     else if (act === "del") run(() => ctx.backend.deleteMessage(cid, t.dataset.id));
+    else if (act === "reply") { const m = msgs.find((x) => x.id === t.dataset.id); if (m) setReply(m); }
+    else if (act === "reply-x") setReply(null);
     else if (act === "report") { pendingReport = t.dataset.id; renderMsgs(); }
     else if (act === "report-no") { pendingReport = ""; renderMsgs(); }
     else if (act === "report-yes") {

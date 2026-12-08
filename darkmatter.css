@@ -979,3 +979,7 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
 }
 /* ikonica u kartici se ne okreće ni ne uvećava: kartica ima overflow:hidden pa bi je isekla */
 .g-card:hover .g-card-emoji { transform: none; }
+@media (max-width: 760px) {
+  .c-conv .c-replybar { margin: 0 10px; border-radius: 10px; flex: none; }
+  .c-conv .c-quote { background: rgb(255 255 255 / 0.06); }
+}

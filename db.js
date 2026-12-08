@@ -232,6 +232,13 @@ function checkChatText(text) {
   return t;
 }
 
+// citat poruke na koju se odgovara: samo ime i kratak tekst
+function checkReply(r) {
+  if (!r || typeof r !== "object") return null;
+  const name = String(r.name || "").slice(0, 20), text = String(r.text || "").slice(0, 100);
+  return name && text ? { name, text } : null;
+}
+
 function checkGroupName(name) {
   const n = String(name || "").trim();
   if (n.length < 2 || n.length > 30) throw fail("Naziv grupe ima 2–30 znakova.");
@@ -1101,16 +1108,18 @@ async function createFirebaseBackend(config, pushCfg) {
       }
     },
 
-    async sendMessage(cid, text) {
+    async sendMessage(cid, text, reply) {
       const me = needVerified();
       const t = checkChatText(text);
       if (!t) return;
+      const replyTo = checkReply(reply);
       try {
         const batch = writeBatch(db);
         const msgRef = doc(collection(db, "chats", cid, "messages"));
         batch.set(msgRef, {
           authorId: me.uid, authorName: me.username, text: t, createdAt: serverTimestamp(),
           expiresAt: Timestamp.fromMillis(Date.now() + CHAT_DAYS * 864e5),
+          ...(replyTo ? { replyTo } : {}),
         });
         batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t.slice(0, 60) });
         await batch.commit();
@@ -1881,16 +1890,18 @@ function createDemoBackend() {
       save();
     },
 
-    async sendMessage(cid, text) {
+    async sendMessage(cid, text, reply) {
       const m = need();
       const t = checkChatText(text);
       if (!t) return;
+      const replyTo = checkReply(reply);
       const c = (data.chats || []).find((x) => x.id === cid && x.members.includes(m.uid));
       if (!c) throw fail("Nemaš pristup ovom četu.");
       if (c.type === "dm" && c.members.some((u) => u !== m.uid && blockedMe(u, m))) throw fail(BLOCKED_MSG);
       data.chatMsgs = data.chatMsgs || {};
       (data.chatMsgs[cid] = data.chatMsgs[cid] || []).push({
         id: newId(), authorId: m.uid, authorName: m.username, text: t, createdAt: Date.now(), expiresAt: Date.now() + CHAT_DAYS * 864e5,
+        ...(replyTo ? { replyTo } : {}),
       });
       Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t.slice(0, 60) });
       save();

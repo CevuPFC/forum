@@ -518,7 +518,7 @@ service cloud.firestore {
     match /chats/{cid}/messages/{mid} {
       allow read: if chatMember(cid);
       allow create: if chatMember(cid) && emailOk() && !dmBlocked(cid)
-        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt', 'expiresAt'])
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt', 'expiresAt', 'replyTo'])
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.authorName == myName()
         && request.resource.data.text is string
@@ -526,7 +526,12 @@ service cloud.firestore {
         && request.resource.data.text.size() <= 1000
         && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt > request.time + duration.value(6, 'd')
-        && request.resource.data.expiresAt < request.time + duration.value(8, 'd');
+        && request.resource.data.expiresAt < request.time + duration.value(8, 'd')
+        // odgovor na poruku: citat sa imenom i kratkim tekstom
+        && (!('replyTo' in request.resource.data) || (request.resource.data.replyTo is map
+            && request.resource.data.replyTo.keys().hasOnly(['name', 'text'])
+            && request.resource.data.replyTo.name is string && request.resource.data.replyTo.name.size() <= 20
+            && request.resource.data.replyTo.text is string && request.resource.data.replyTo.text.size() <= 100));
       allow update: if false;
       // Svoju poruku briše autor, a istekle poruke može da obriše bilo koji član četa
       allow delete: if chatMember(cid) && (resource.data.authorId == request.auth.uid || resource.data.expiresAt <= request.time);
