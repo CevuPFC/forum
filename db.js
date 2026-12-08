@@ -30,6 +30,7 @@
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris)
 //  loadWeekly(igra, nedeljaUnazad=0), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
+//  touchStreak() -> {streak, best, lastDay, changed}, loadAchievements(ime) -> {streak, best, lastDay, scores}   (serija dana i dostignuća)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
 //  setQotdQuestion(dan, pitanje)                      (Pitanje dana; pitanje postavlja administrator)
@@ -47,6 +48,7 @@
 import { COMMUNITIES, FORUM_LIMITS, isBuiltin, slugify } from "./communities.js";
 import { buildSeed } from "./seed.js";
 import { isNative, nativePlugins } from "./native.js";
+import { nextStreak } from "./achievements.js";
 
 const FIREBASE_VERSION = "10.12.2";
 const CDN = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
@@ -1466,6 +1468,29 @@ async function createFirebaseBackend(config, pushCfg) {
       }
     },
 
+    // Serija: achievements/{ime malim slovima} = {name, streak, best, lastDay}. Upisuje se najviše jednom dnevno.
+    async touchStreak() {
+      const me = need();
+      if (me.emailVerified === false) return null;
+      const ref = doc(db, "achievements", me.username.toLowerCase());
+      const snap = await getDoc(ref);
+      const next = nextStreak(snap.exists() ? snap.data() : null);
+      if (next.changed) await setDoc(ref, { name: me.username, streak: next.streak, best: next.best, lastDay: next.lastDay, updatedAt: serverTimestamp() });
+      return next;
+    },
+
+    async loadAchievements(name) {
+      const key = String(name).toLowerCase();
+      const [a, ...sc] = await Promise.all([
+        getDoc(doc(db, "achievements", key)).catch(() => null),
+        ...SCORE_GAMES.map((g) => getDoc(doc(db, "scores", g, "players", key)).catch(() => null)),
+      ]);
+      const d = a && a.exists() ? a.data() : {};
+      const scores = {};
+      SCORE_GAMES.forEach((g, i) => { scores[g] = sc[i] && sc[i].exists() ? sc[i].data().score || 0 : 0; });
+      return { streak: d.streak || 0, best: d.best || 0, lastDay: d.lastDay || "", scores };
+    },
+
     async userStats(name) {
       const s = await getDoc(doc(db, "usernames", String(name).toLowerCase()));
       if (!s.exists()) return { posts: 0, comments: 0 };
@@ -1817,6 +1842,23 @@ function createDemoBackend() {
       need();
       const g = (data.weekly || {})[weekKey(game)];
       if (g) { delete g[String(id)]; save(); }
+    },
+
+    // Serija i dostignuća (demo): data.ach = { ime malim slovima: { streak, best, lastDay } }
+    async touchStreak() {
+      const m = need();
+      data.ach = data.ach || {};
+      const key = m.username.toLowerCase();
+      const next = nextStreak(data.ach[key] || null);
+      if (next.changed) { data.ach[key] = { streak: next.streak, best: next.best, lastDay: next.lastDay }; save(); }
+      return next;
+    },
+    async loadAchievements(name) {
+      const key = String(name).toLowerCase();
+      const d = (data.ach || {})[key] || {};
+      const scores = {};
+      SCORE_GAMES.forEach((g) => { scores[g] = (((data.scores || {})[g] || {})[key] || {}).score || 0; });
+      return { streak: d.streak || 0, best: d.best || 0, lastDay: d.lastDay || "", scores };
     },
 
     async userStats(name) {

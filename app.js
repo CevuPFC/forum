@@ -6,6 +6,7 @@ import { uploads } from "./uploads-config.js";
 import { isNative, APK_URL, initNative } from "./native.js";
 import "./appfeel.js";
 import { reactionsHtml } from "./reactions.js";
+import { achievementList, currentStreak, STREAK_BADGES } from "./achievements.js";
 import { qrSvg } from "./qr.js";
 import { mountGames, unmountGames, gameName, loadWinners } from "./games.js";
 import { mountChat, unmountChat, chatUnread } from "./chat.js";
@@ -197,6 +198,8 @@ const banners = {};
 const bannerPending = new Set();
 const stats = {}; // ime malim slovima -> {posts, comments} za nivo na profilu
 const statsPending = new Set();
+const ach = {}; // ime malim slovima -> {streak, best, lastDay, scores} (serija i dostignuća na profilu), null ako ne može da se učita
+const achPending = new Set();
 
 /* ---------- Nivoi i bedževi (računaju se iz broja objava, komentara i glasova) ---------- */
 const LEVELS = [
@@ -213,6 +216,29 @@ const BADGES = [
   ["🏛️", "Stub zajednice", "200 objava i komentara", (s) => s.posts + s.comments >= 200],
   ["🛡️", "Moderator", "Čuva red na Glasu", (s) => s.staff],
 ];
+
+const dana = (n) => (n % 10 === 1 && n % 100 !== 11 ? "dan" : "dana");
+
+function streakPill(name) {
+  const cur = currentStreak(ach[String(name).toLowerCase()]);
+  return cur >= 2 ? `<span class="mod-pill win-pill" title="Dana zaredom na Glasu">🔥 Serija: ${cur} ${dana(cur)}</span>` : "";
+}
+
+function achCard(name) {
+  const a = ach[name.toLowerCase()];
+  if (!a) return `<section class="panel level-card"><p class="feed-desc">${a === null ? "Dostignuća trenutno nisu dostupna." : "Učitavam dostignuća…"}</p></section>`;
+  const cur = currentStreak(a);
+  const next = STREAK_BADGES.find(([n]) => n > cur);
+  return `<section class="panel level-card ach-card">
+    <div class="level-top">
+      <span class="level-emoji" aria-hidden="true">🔥</span>
+      <div class="level-info"><b>Serija: ${cur} ${dana(cur)}</b>
+        <span>Rekord: ${a.best} ${dana(a.best)}${next ? ` · još ${next[0] - cur} do „${next[2]}“` : ""}</span></div>
+    </div>
+    <p class="level-why">Svaki dan kad otvoriš Glas računa se u seriju. Preskočen dan ga prekida.</p>
+    <ul class="badges">${achievementList(a).map(([e, n, d, ok]) => `<li class="${ok ? "got" : ""}" title="${esc(d)}"><span aria-hidden="true">${e}</span>${esc(n)}</li>`).join("")}</ul>
+  </section>`;
+}
 
 function levelOf(xp) {
   let i = 0;
@@ -450,6 +476,18 @@ function syncPostsSub() {
   }
 }
 
+// Upiši današnji dan u seriju (najviše jednom dnevno) i javi kad se dostigne novi bedž za seriju.
+function touchStreak() {
+  if (!state.user || state.user.emailVerified === false) return;
+  const key = state.user.username.toLowerCase();
+  backend.touchStreak().then((r) => {
+    if (!r || !r.changed) return;
+    delete ach[key];
+    if (STREAK_BADGES.some(([n]) => n === r.streak)) toast(`🔥 ${r.streak} dana zaredom na Glasu!`);
+    if (state.route.name === "user") renderData();
+  }, () => {});
+}
+
 function syncUserSubs() {
   if (unsubVotes) { unsubVotes(); unsubVotes = null; }
   if (unsubReports) { unsubReports(); unsubReports = null; }
@@ -492,6 +530,7 @@ function syncUserSubs() {
       renderBottomNav();
       renderData();
     });
+    touchStreak();
     unsubSaved = backend.subscribeSaved(state.user.uid, (ids) => {
       state.saved = ids;
       state.savedReady = true;
@@ -636,6 +675,13 @@ function ensurePhotos() {
       backend.userStats(key).then(
         (s) => { stats[key] = s; statsPending.delete(key); renderData(); },
         () => { stats[key] = null; statsPending.delete(key); renderData(); }
+      );
+    }
+    if (!(key in ach) && !achPending.has(key)) {
+      achPending.add(key);
+      backend.loadAchievements(key).then(
+        (a) => { ach[key] = a; achPending.delete(key); renderData(); },
+        () => { ach[key] = null; achPending.delete(key); renderData(); }
       );
     }
     if (!(key in banners) && !bannerPending.has(key)) {
@@ -1157,7 +1203,7 @@ function userView() {
     <div>
       <h1>${esc(name)}</h1>
       ${isStaff(name) ? `<span class="mod-pill" title="Moderator Glasa">${shieldIcon}Moderator</span>` : ""}
-      ${winnerPills(name)}
+      ${winnerPills(name)}${streakPill(name)}
       <p class="feed-desc">${pluralPosts(list.length)} među poslednjih 300 na Glasu.</p>
     </div>
     <div class="profile-actions">
@@ -1168,7 +1214,7 @@ function userView() {
       ${mine ? `<button class="btn" type="button" data-action="logout">Odjavi se</button>` : ""}
       ${!mine && state.user ? friendButtons(name) : ""}
     </div>
-  </section></div>${mine ? `<div class="form-error" id="photo-error" role="alert"></div>` : ""}${levelCard(name, list)}`;
+  </section></div>${mine ? `<div class="form-error" id="photo-error" role="alert"></div>` : ""}${levelCard(name, list)}${achCard(name)}`;
   const body = !state.postsLoaded
     ? loadingView()
     : list.length
