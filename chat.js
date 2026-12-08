@@ -227,16 +227,26 @@ function conversation(box, ctx, user, cid) {
   document.body.classList.add("in-chat");
   const vv = window.visualViewport;
   const fit = () => {
-    if (!vv) return;
     const el = box.querySelector(".c-msgs");
     const atEnd = el && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    box.style.setProperty("--vvh", vv.height + "px");
-    box.style.setProperty("--vvt", vv.offsetTop + "px");
-    if (atEnd) el.scrollTop = el.scrollHeight;
+    const vt = vv ? vv.offsetTop : 0;
+    if (vv) box.style.setProperty("--vvh", vv.height + "px");
+    box.style.setProperty("--vvt", vt + "px");
+    // Ako je neki roditelj (npr. #main sa transform-om) pomerio čet koji je "fixed", vrati ga na vrh ekrana.
+    if (getComputedStyle(box).position === "fixed") {
+      const d = box.getBoundingClientRect().top - vt;
+      if (Math.abs(d) > 1) box.style.setProperty("--vvt", vt - d + "px");
+    }
+    if (atEnd && el) el.scrollTop = el.scrollHeight;
   };
-  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit(); }
+  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+  addEventListener("resize", fit);
+  fit();
+  const fitTimers = [60, 250, 700, 1800].map((t) => setTimeout(fit, t)); // posle prelaza i animacija
   onCleanup(() => {
     document.body.classList.remove("in-chat");
+    fitTimers.forEach(clearTimeout);
+    removeEventListener("resize", fit);
     if (vv) { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); }
   });
   const head = box.querySelector(".c-head");
