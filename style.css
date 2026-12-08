@@ -926,3 +926,15 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .pill.save { font-size: 1.05rem; line-height: 1; }
 .pill.save.on { color: #F5B301; }
 .c-mute { font-style: normal; font-size: 0.85rem; opacity: 0.8; }
+
+/* Slike u četu */
+.c-attach { flex: none; align-self: flex-end; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); font-size: 1.15rem; cursor: pointer; }
+.c-img-btn { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; }
+.c-msg.mine .c-img-btn { margin-left: auto; }
+.c-img { display: block; width: 260px; max-width: 100%; height: auto; max-height: 320px; border-radius: 14px; object-fit: cover; }
+.c-imgbar { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 4px; }
+.c-imgbar[hidden] { display: none; }
+.c-imgbar img { height: 64px; width: auto; max-width: 120px; object-fit: cover; border-radius: 10px; }
+.c-imgbar button { border: 0; background: var(--surface-2); color: var(--ink); width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
+.c-lightbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; padding: 12px; cursor: zoom-out; }
+.c-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }

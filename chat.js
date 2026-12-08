@@ -2,6 +2,7 @@
 // Ovaj modul crta spisak četova (#/cet) i jedan čet (#/cet/<id>). Podatke daje db.js preko ctx.backend.
 
 import { reactionsHtml } from "./reactions.js";
+import { shrinkImage } from "./img.js";
 const SEEN_KEY = "glas.chat.seen.v1";
 const HIDDEN_KEY = "glas.chat.hidden.v1";
 export const CHAT_DAYS = 7;
@@ -298,7 +299,8 @@ function conversation(box, ctx, user, cid) {
       out += `<div class="c-msg ${mine ? "mine" : "theirs"}${selId === m.id || pendingReport === m.id ? " sel" : ""}" data-id="${esc(m.id)}">
         ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
         ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
-        <div class="c-bubble">${ctx.format(m.text)}</div>
+        ${m.img ? `<button type="button" class="c-img-btn" data-act="img-open" aria-label="Otvori sliku"><img class="c-img" src="${esc(m.img)}" alt="Slika" loading="lazy"></button>` : ""}
+        ${m.text ? `<div class="c-bubble">${ctx.format(m.text)}</div>` : ""}
         ${reactionsHtml(m.reactions, user.uid, m.id, reactOpen === m.id, "data-act", false)}
         <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="react-open" data-id="${esc(m.id)}">☺</button><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
           ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
@@ -310,8 +312,17 @@ function conversation(box, ctx, user, cid) {
     return out;
   }
 
+  // slika koja čeka slanje (već smanjena, vidi img.js)
+  let pendingImg = "";
+  function renderImgBar() {
+    const bar = body.querySelector(".c-imgbar");
+    if (!bar) return;
+    bar.hidden = !pendingImg;
+    bar.innerHTML = pendingImg ? `<img src="${esc(pendingImg)}" alt="Slika za slanje"><button type="button" data-act="img-x" aria-label="Ukloni sliku">✕</button>` : "";
+  }
+
   function setReply(m) {
-    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: String(m.text || "").replace(/\s+/g, " ").slice(0, 100) } : null;
+    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: String(m.text || (m.img ? "📷 Slika" : "")).replace(/\s+/g, " ").slice(0, 100) } : null;
     selId = "";
     const bar = body.querySelector(".c-replybar");
     if (!bar) return;
@@ -348,8 +359,11 @@ function conversation(box, ctx, user, cid) {
     body.innerHTML = `
       <div class="c-msgs" role="log" aria-live="polite" aria-label="Poruke"></div>
       <div class="c-replybar" hidden></div>
+      <div class="c-imgbar" hidden></div>
       <form class="c-send" data-cform="send" autocomplete="off">
-        <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka" required></textarea>
+        <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku">📷</button>
+        <input type="file" name="file" accept="image/*" hidden>
+        <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka"></textarea>
         <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
           <svg class="c-send-i" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 20.5v-6.7l9-1.8-9-1.8V3.5L21.5 12z" fill="currentColor"/></svg></button>
       </form>
@@ -395,13 +409,16 @@ function conversation(box, ctx, user, cid) {
     const f = e.target;
     if (f.dataset.cform === "send") {
       const text = f.text.value;
-      if (!text.trim()) return;
+      const img = pendingImg;
+      if (!text.trim() && !img) return;
       f.text.value = "";
       f.text.style.height = "auto";
+      pendingImg = "";
+      renderImgBar();
       run(async () => {
         const r = replyTo && { name: replyTo.name, text: replyTo.text };
         setReply(null);
-        try { await ctx.backend.sendMessage(cid, text, r); } catch (err) { f.text.value = text; if (r) setReply({ ...r, id: "" }); throw err; }
+        try { await ctx.backend.sendMessage(cid, text, r, img); } catch (err) { f.text.value = text; pendingImg = img; renderImgBar(); if (r) setReply({ ...r, id: "" }); throw err; }
       });
     } else if (f.dataset.cform === "add") {
       run(async () => {
@@ -410,6 +427,14 @@ function conversation(box, ctx, user, cid) {
         ctx.toast("Član je dodat.");
       });
     }
+  });
+
+  box.addEventListener("change", (e) => {
+    const input = e.target;
+    if (!input || input.name !== "file" || !input.files || !input.files[0]) return;
+    const file = input.files[0];
+    input.value = "";
+    run(async () => { pendingImg = await shrinkImage(file); renderImgBar(); });
   });
 
   box.addEventListener("click", (e) => {
@@ -430,6 +455,16 @@ function conversation(box, ctx, user, cid) {
     const act = t.dataset.act;
     if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
     else if (act === "mute") run(() => ctx.setMuted(cid, !muted()));
+    else if (act === "pick-img") { const i = body.querySelector("input[type=file]"); if (i) i.click(); }
+    else if (act === "img-x") { pendingImg = ""; renderImgBar(); }
+    else if (act === "img-open") {
+      const o = document.createElement("div");
+      o.className = "c-lightbox";
+      o.innerHTML = `<img src="${esc(t.querySelector("img").getAttribute("src"))}" alt="Slika">`;
+      o.addEventListener("click", () => o.remove());
+      addEventListener("hashchange", () => o.remove(), { once: true });
+      document.body.appendChild(o);
+    }
     else if (act === "add") { addOpen = !addOpen; renderHead(); const i = head.querySelector("input"); if (i) i.focus(); }
     else if (act === "leave") { confirmLeave = true; renderHead(); }
     else if (act === "leave-no") { confirmLeave = false; renderHead(); }
@@ -463,7 +498,7 @@ function conversation(box, ctx, user, cid) {
       run(async () => {
         await ctx.backend.report({
           targetType: "message", targetId: m.id, postId: cid, reason: "Neprimerena poruka u četu",
-          snippet: `${m.authorName}: ${m.text}`.slice(0, 200),
+          snippet: `${m.authorName}: ${m.text || "📷 Slika"}`.slice(0, 200),
         });
         ctx.toast("Prijavljeno. Moderator će pregledati.");
       });

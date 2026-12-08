@@ -40,7 +40,7 @@
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 //  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
-//  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
+//  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst, odgovor, slika), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
 //  pushAvailable() -> "ok"|"config"|"browser"|"ios", pushState() -> {on, denied, prefs}, enablePush(prefs), disablePush(), setPushPrefs(prefs)
 //                                     (obaveštenja na telefonu; šalje ih server iz foldera glas-push)
 
@@ -245,6 +245,14 @@ function checkChatText(text) {
   const t = String(text || "").trim();
   if (t.length > 1000) throw fail("Poruka je predugačka (najviše 1000 znakova).");
   return t;
+}
+
+// slika u poruci: tekst "data:image/webp|jpeg;base64,..." do 200000 znakova (isto pravilo je u firestore.rules)
+function checkChatImg(img) {
+  if (!img) return "";
+  if (typeof img !== "string" || img.length > 200000 || !/^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(img))
+    throw fail("Slika nije ispravna ili je prevelika.");
+  return img;
 }
 
 // citat poruke na koju se odgovara: samo ime i kratak tekst
@@ -1223,10 +1231,11 @@ async function createFirebaseBackend(config, pushCfg) {
       }
     },
 
-    async sendMessage(cid, text, reply) {
+    async sendMessage(cid, text, reply, img) {
       const me = needVerified();
       const t = checkChatText(text);
-      if (!t) return;
+      const im = checkChatImg(img);
+      if (!t && !im) return;
       const replyTo = checkReply(reply);
       try {
         const batch = writeBatch(db);
@@ -1235,8 +1244,9 @@ async function createFirebaseBackend(config, pushCfg) {
           authorId: me.uid, authorName: me.username, text: t, createdAt: serverTimestamp(),
           expiresAt: Timestamp.fromMillis(Date.now() + CHAT_DAYS * 864e5),
           ...(replyTo ? { replyTo } : {}),
+          ...(im ? { img: im } : {}),
         });
-        batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t.slice(0, 60) });
+        batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t ? t.slice(0, 60) : "📷 Slika" });
         await batch.commit();
         pushNotify({ kind: "message", chatId: cid, msgId: msgRef.id });
       } catch (e) {
@@ -2075,10 +2085,11 @@ function createDemoBackend() {
       save();
     },
 
-    async sendMessage(cid, text, reply) {
+    async sendMessage(cid, text, reply, img) {
       const m = need();
       const t = checkChatText(text);
-      if (!t) return;
+      const im = checkChatImg(img);
+      if (!t && !im) return;
       const replyTo = checkReply(reply);
       const c = (data.chats || []).find((x) => x.id === cid && x.members.includes(m.uid));
       if (!c) throw fail("Nemaš pristup ovom četu.");
@@ -2087,8 +2098,9 @@ function createDemoBackend() {
       (data.chatMsgs[cid] = data.chatMsgs[cid] || []).push({
         id: newId(), authorId: m.uid, authorName: m.username, text: t, createdAt: Date.now(), expiresAt: Date.now() + CHAT_DAYS * 864e5,
         ...(replyTo ? { replyTo } : {}),
+        ...(im ? { img: im } : {}),
       });
-      Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t.slice(0, 60) });
+      Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t ? t.slice(0, 60) : "📷 Slika" });
       save();
     },
 

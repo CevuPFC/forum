@@ -568,12 +568,16 @@ service cloud.firestore {
     match /chats/{cid}/messages/{mid} {
       allow read: if chatMember(cid);
       allow create: if chatMember(cid) && emailOk() && !dmBlocked(cid)
-        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt', 'expiresAt', 'replyTo'])
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt', 'expiresAt', 'replyTo', 'img'])
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.authorName == myName()
         && request.resource.data.text is string
-        && request.resource.data.text.size() >= 1
+        && (request.resource.data.text.size() >= 1 || 'img' in request.resource.data)
         && request.resource.data.text.size() <= 1000
+        // slika: smanjena na telefonu (WebP ili JPEG), čuva se kao tekst i briše se zajedno sa porukom
+        && (!('img' in request.resource.data) || (request.resource.data.img is string
+            && request.resource.data.img.size() <= 200000
+            && request.resource.data.img.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/=]+$')))
         && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt > request.time + duration.value(6, 'd')
         && request.resource.data.expiresAt < request.time + duration.value(8, 'd')
