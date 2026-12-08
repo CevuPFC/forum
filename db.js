@@ -12,6 +12,8 @@
 //  createPost({title,body,url,community,imageData}) -> id   (imageData: JPEG data URL, nije obavezno)
 //  loadImages(ids) -> {id: dataUrl|""}
 //  deletePost(id), createComment({postId,parentId,body}), deleteComment(id)
+//  votePoll(postId, indeks)   glas u anketi (polja poll i pollVotes {uid: indeks} na objavi)
+//  reactPost(id, emoji), reactMessage(cid, mid, emoji)   emoji iz REACTIONS, a "" skida moju reakciju
 //  vote(kind, id, value)              kind: "posts" | "comments", value: -1 | 0 | 1
 //  report({targetType,targetId,postId,reason,snippet}), dismissReport(id)
 //  subscribeStaff(cb)                 cb(["admin", ...]) korisnička imena moderatora (za bedž)
@@ -26,7 +28,7 @@
 //  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
 //  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris)
-//  loadWeekly(igra), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
+//  loadWeekly(igra, nedeljaUnazad=0), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
@@ -98,7 +100,16 @@ function friendlyError(e) {
   return err;
 }
 
-function validatePost({ title, body, url, community }, isAdmin) {
+export const POLL_MAX = 4;
+function validatePoll(poll) {
+  const o = (Array.isArray(poll) ? poll : []).map((x) => String(x || "").trim()).filter(Boolean);
+  if (!o.length) return null;
+  if (o.length < 2 || o.length > POLL_MAX) throw fail(`Anketa mora imati od 2 do ${POLL_MAX} opcije.`);
+  if (o.some((x) => x.length > 40)) throw fail("Opcija ankete može imati najviše 40 znakova.");
+  return o;
+}
+
+function validatePost({ title, body, url, community, poll }, isAdmin) {
   const t = (title || "").trim();
   if (t.length < 3) throw fail("Naslov mora imati bar 3 znaka.");
   if (t.length > LIMITS.title) throw fail(`Naslov može imati najviše ${LIMITS.title} znakova.`);
@@ -109,7 +120,8 @@ function validatePost({ title, body, url, community }, isAdmin) {
   const c = COMMUNITIES.find((x) => x.id === community);
   if (!c) throw fail("Izaberi forum.");
   if (c.adminOnly && !isAdmin) throw fail("Na ovom forumu objavljuju samo administratori.");
-  return { title: t, body: (body || "").trim(), url: u, community };
+  const options = validatePoll(poll);
+  return { title: t, body: (body || "").trim(), url: u, community, ...(options ? { poll: options } : {}) };
 }
 
 export const IMAGE_MAX = 300000; // najviše znakova u data URL-u slike uz objavu
@@ -250,6 +262,8 @@ const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
 
 export const FRIENDS_MAX = 100;
 export const BLOCKS_MAX = 200;
+// Reakcije: mapa {uid: emoji} na objavi ili poruci; jedan emoji po korisniku. Ista lista mora da stoji u firestore.rules.
+export const REACTIONS = ["👍", "💖", "😂", "😮", "😢", "🔥"];
 export const SCORE_GAMES = ["zmijice", "blast", "tetris"];
 const scoreMax = (g) => (g === "zmijice" ? 400 : g === "tetris" ? 999999 : 100000);
 // Ključ nedelje (ISO), npr. "zmijice_2026-W50"; nedelja počinje ponedeljkom. Odlučuje uređaj, pa pravila ne mogu da ga provere.
@@ -304,6 +318,16 @@ async function createFirebaseBackend(config, pushCfg) {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
     onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField, getCountFromServer,
   } = fs;
+
+  async function reactTo(ref, emoji) {
+    const me = needVerified();
+    if (emoji && !REACTIONS.includes(emoji)) return;
+    try {
+      await updateDoc(ref, { [`reactions.${me.uid}`]: emoji || deleteField() });
+    } catch (e) {
+      throw friendlyError(e);
+    }
+  }
 
   const toMs = (v) =>
     v && typeof v.toMillis === "function" ? v.toMillis() : typeof v === "number" ? v : Date.now();
@@ -365,7 +389,7 @@ async function createFirebaseBackend(config, pushCfg) {
 
   /* ---------------- Push obaveštenja ---------------- */
   const PUSH_KEY = "glas.pushKey";
-  const PUSH_PREFS = { messages: true, games: true, comments: true };
+  const PUSH_PREFS = { messages: true, games: true, comments: true, qotd: true };
   // @imena iz teksta -> [{uid, type:"mention"}] (nepostojeća imena se preskaču)
   async function mentionTargets(text) {
     const names = mentionsIn(text);
@@ -832,10 +856,10 @@ async function createFirebaseBackend(config, pushCfg) {
     },
 
     // Nedeljna tabela: weekly/{igra}_{godina}-W{nedelja}/players/{ime malim slovima}. Stare nedelje ostaju u bazi (sitno, ne smetaju).
-    async loadWeekly(game) {
+    async loadWeekly(game, ago = 0) { // ago = koliko nedelja unazad (1 = prošla nedelja)
       if (!SCORE_GAMES.includes(game)) return [];
       try {
-        const s = await getDocs(query(collection(db, "weekly", weekKey(game), "players"), orderBy("score", "desc"), limit(10)));
+        const s = await getDocs(query(collection(db, "weekly", weekKey(game, new Date(Date.now() - ago * 6048e5)), "players"), orderBy("score", "desc"), limit(10)));
         return s.docs.map((d) => ({ id: d.id, name: d.data().name || d.id, score: d.data().score }));
       } catch (e) {
         console.error(e);
@@ -1457,6 +1481,17 @@ async function createFirebaseBackend(config, pushCfg) {
       }
     },
 
+    async votePoll(id, index) {
+      const me = needVerified();
+      try {
+        await updateDoc(doc(db, "posts", id), { [`pollVotes.${me.uid}`]: Math.floor(Number(index)) });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+    async reactPost(id, emoji) { return reactTo(doc(db, "posts", id), emoji); },
+    async reactMessage(cid, mid, emoji) { return reactTo(doc(db, "chats", cid, "messages", mid), emoji); },
+
     async report({ targetType, targetId, postId, reason, snippet }) {
       const me = need();
       try {
@@ -1543,6 +1578,14 @@ function createDemoBackend() {
   const toProfile = (u) =>
     u ? { uid: u.uid, username: u.username, isAdmin: u.username.toLowerCase() === "admin" } : null;
   const me = () => toProfile(data.session ? data.users[data.session] : null);
+  function demoReact(target, emoji) {
+    const m = need();
+    if (emoji && !REACTIONS.includes(emoji)) return;
+    const r = (target.reactions = target.reactions || {});
+    if (emoji) r[m.uid] = emoji; else delete r[m.uid];
+    save();
+  }
+
   const need = () => {
     const m = me();
     if (!m) throw fail("Prijavi se da nastaviš.");
@@ -1589,7 +1632,7 @@ function createDemoBackend() {
 
     // Push obaveštenja rade samo sa pravim Firebase-om.
     pushAvailable: () => "demo",
-    async pushState() { return { on: false, denied: false, prefs: { messages: true, games: true, comments: true } }; },
+    async pushState() { return { on: false, denied: false, prefs: { messages: true, games: true, comments: true, qotd: true } }; },
     async enablePush() { throw fail("Obaveštenja na telefonu rade samo kad je povezan Firebase."); },
     async disablePush() {},
     async testPush() { return ""; },
@@ -1697,9 +1740,9 @@ function createDemoBackend() {
     },
 
     // Nedeljna tabela (demo): data.weekly = { "igra_godina-Wnn": { ime: { id, name, score } } }
-    async loadWeekly(game) {
+    async loadWeekly(game, ago = 0) {
       if (!SCORE_GAMES.includes(game)) return [];
-      return clone(Object.values((data.weekly || {})[weekKey(game)] || {}).sort((a, b) => b.score - a.score).slice(0, 10));
+      return clone(Object.values((data.weekly || {})[weekKey(game, new Date(Date.now() - ago * 6048e5))] || {}).sort((a, b) => b.score - a.score).slice(0, 10));
     },
 
     async submitWeekly(game, score) {
@@ -2125,6 +2168,23 @@ function createDemoBackend() {
       target.score += value - old;
       votes[id] = value;
       save();
+    },
+
+    async votePoll(id, index) {
+      const m = need();
+      const t = data.posts.find((x) => x.id === id);
+      const i = Math.floor(Number(index));
+      if (!t || !t.poll || !(i >= 0 && i < t.poll.length)) return;
+      (t.pollVotes = t.pollVotes || {})[m.uid] = i;
+      save();
+    },
+    async reactPost(id, emoji) {
+      const t = data.posts.find((x) => x.id === id);
+      if (t) demoReact(t, emoji);
+    },
+    async reactMessage(cid, mid, emoji) {
+      const t = ((data.chatMsgs || {})[cid] || []).find((x) => x.id === mid);
+      if (t) demoReact(t, emoji);
     },
 
     async report({ targetType, targetId, postId, reason, snippet }) {

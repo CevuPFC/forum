@@ -5,7 +5,9 @@ import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
 import { isNative, APK_URL, initNative } from "./native.js";
 import "./appfeel.js";
-import { mountGames, unmountGames, gameName } from "./games.js";
+import { reactionsHtml } from "./reactions.js";
+import { qrSvg } from "./qr.js";
+import { mountGames, unmountGames, gameName, loadWinners } from "./games.js";
 import { mountChat, unmountChat, chatUnread } from "./chat.js";
 
 /* ------------------------------------------------------------------ */
@@ -346,6 +348,7 @@ function parseRoute() {
     case "igre": return { name: "games", game: parts[1] || "", match: parts[2] || "" };
     case "cet": return { name: "chat", chat: parts[1] || "" };
     case "ljudi": return { name: "people" };
+    case "pozovi": return { name: "invite", from: parts[1] || "" };
     default: return { name: "feed", community: "" };
   }
 }
@@ -555,6 +558,7 @@ function render() {
 
   let html;
   if (!state.authReady) html = loadingView();
+  else if (state.route.name === "invite" && !state.user) html = inviteView();
   else if (!readingAllowed()) html = gateView();
   else {
     switch (state.route.name) {
@@ -565,6 +569,7 @@ function render() {
       case "games": html = gamesView(); break;
       case "chat": html = chatView(); break;
       case "people": html = peopleView(); break;
+      case "invite": setTimeout(() => { location.hash = "#/"; }, 0); html = loadingView(); break; // već ima nalog
       default: html = feedView();
     }
   }
@@ -573,8 +578,18 @@ function render() {
   updateTitle();
   restore();
   ensurePhotos();
+  if (state.route.name === "user") ensureWinners();
   observeImages();
 }
+
+// Pobednici prošle nedelje za bedž na profilu (učitava se kad se prvi put otvori profil)
+function ensureWinners() {
+  if (state.winners || !backend || !readingAllowed()) return;
+  state.winners = [];
+  loadWinners(backend).then((w) => { state.winners = w; if (state.route.name === "user") render(); });
+}
+const winnerPills = (name) => (state.winners || []).filter((w) => w.name.toLowerCase() === String(name).toLowerCase())
+  .map((w) => `<span class="mod-pill win-pill" title="Prvo mesto prošle nedelje">🏆 Pobednik nedelje: ${esc(gameName(w.game))}</span>`).join(" ");
 
 function ensurePhotos() {
   if (!backend || !readingAllowed()) return;
@@ -621,6 +636,7 @@ function updateTitle() {
   else if (r.name === "reports") t = "Prijave | Glas";
   else if (r.name === "chat") t = "Četovi | Glas";
   else if (r.name === "people") t = "Ljudi | Glas";
+  else if (r.name === "invite") t = "Poziv | Glas";
   else if (r.name === "games") t = `${gameName(r.game) || "Igre"} | Glas`;
   const u = unreadCount();
   document.title = u ? `(${u}) ${t}` : t;
@@ -696,6 +712,7 @@ function renderAside() {
       <h2>${c ? esc(c.name) : "O Glasu"}</h2>
       <p>${c ? esc(c.desc) : "Mesto gde mladi pokreću teme o igricama, muzici, filmovima, sportu, mimovima i svemu ostalom."}</p>
       <a class="btn btn-primary wide" href="${newPostHref()}">Šta ima novo?</a>
+      <button class="btn wide" type="button" data-action="invite" style="margin-top:8px">Pozovi prijatelje</button>
     </div>
     <div class="panel">
       <h2>Pravila Glasa</h2>
@@ -764,6 +781,30 @@ function gamesView() {
 }
 
 // Pretraga korisnika ima polje za kucanje, pa se ne iscrtava iznova pri svakoj izmeni podataka.
+// Stranica na koju vodi link za pozivanje: poziv sa imenom onoga ko poziva i dugmad za nalog
+function inviteView() {
+  const who = state.route.from;
+  return `<div class="panel empty"><h2>${who ? `<b>${esc(who)}</b> te poziva na Glas` : "Dobrodošao na Glas"}</h2>
+    <p>Mesto za razgovor društva: teme, četovi, igre i tabele rezultata.</p>
+    <p><button class="btn btn-primary" type="button" data-action="auth" data-value="register">Napravi nalog</button>
+    <button class="btn" type="button" data-action="auth" data-value="login">Već imam nalog</button></p></div>`;
+}
+
+function inviteLink() {
+  return `${location.origin}${location.pathname}#/pozovi/${enc(state.user.username)}`;
+}
+
+function inviteDialog() {
+  const link = inviteLink();
+  openDialog(`<h2>Pozovi prijatelje</h2>
+    <p>Pošalji link ili pokaži QR kod. Kad ga otvore, odmah mogu da naprave nalog.</p>
+    <div class="qr">${qrSvg(link)}</div>
+    <input id="invite-link" class="invite-link" type="text" readonly value="${esc(link)}" aria-label="Link za pozivanje">
+    <div class="row"><button class="btn btn-primary" type="button" data-action="invite-copy">Kopiraj link</button>
+    ${navigator.share ? `<button class="btn" type="button" data-action="invite-share">Podeli</button>` : ""}
+    <button class="btn" type="button" data-action="close-dialog">Zatvori</button></div>`);
+}
+
 function peopleView() {
   const main = $("#main");
   const old = main.querySelector(".people-root");
@@ -771,6 +812,7 @@ function peopleView() {
   main.innerHTML = `<div class="people-root"><div class="g-wrap">
     <h1 class="g-title"><span aria-hidden="true">🔎</span> Ljudi</h1>
     <p class="g-sub">Upiši početak korisničkog imena. Odavde možeš da otvoriš profil, pošalješ poruku ili dodaš prijatelja.</p>
+    <p><button class="btn" type="button" data-action="invite">Pozovi prijatelje</button></p>
     <form class="g-invite" autocomplete="off">
       <input name="q" type="search" placeholder="Korisničko ime" maxlength="21" aria-label="Pretraga korisnika" autocapitalize="off" spellcheck="false">
       <button type="submit" class="btn btn-primary">Traži</button>
@@ -934,6 +976,20 @@ function postMedia(p) {
   return `${own}${img}<a class="link-out" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer nofollow">${icon.link}${esc(img ? domainOf(p.url) : p.url.length > 60 ? domainOf(p.url) : p.url)}</a>`;
 }
 
+// Anketa: svaka opcija je dugme sa trakom koja pokazuje procenat; klik daje (ili menja) glas
+function pollHtml(p) {
+  if (!Array.isArray(p.poll)) return "";
+  const votes = Object.values(p.pollVotes || {});
+  const total = votes.length;
+  const mine = state.user ? (p.pollVotes || {})[state.user.uid] : undefined;
+  return `<div class="poll" role="group" aria-label="Anketa">${p.poll.map((o, i) => {
+    const n = votes.filter((v) => v === i).length;
+    const pct = total ? Math.round((n * 100) / total) : 0;
+    return `<button type="button" class="poll-opt${mine === i ? " on" : ""}" data-action="poll" data-id="${esc(p.id)}" data-value="${i}" style="--pct:${pct}%" aria-pressed="${mine === i}">
+      <span class="poll-t">${mine === i ? "✓ " : ""}${esc(o)}</span><b>${pct}%</b></button>`;
+  }).join("")}<p class="poll-n"><b>${total}</b> <span>${total === 1 ? "glas" : "glasova"}</span></p></div>`;
+}
+
 function postFoot(p, full) {
   return `<footer class="post-foot">
     ${votePill("posts", p.id, p.score, state.myVotes[p.id] || 0)}
@@ -943,7 +999,8 @@ function postFoot(p, full) {
     ${canReport(p) ? `<button class="pill ghost" type="button" data-action="report" data-type="post" data-id="${esc(p.id)}">${icon.flag} Prijavi</button>` : ""}
     ${full && canEdit(p) ? `<button class="pill ghost" type="button" data-action="edit-post" data-id="${esc(p.id)}">✎ Izmeni</button>` : ""}
     ${canDelete(p) ? `<button class="pill ghost danger" type="button" data-action="delete-post" data-id="${esc(p.id)}">${icon.trash} Obriši</button>` : ""}
-  </footer>`;
+  </footer>
+  ${reactionsHtml(p.reactions, state.user && state.user.uid, p.id, state.reactOpen === p.id, "data-action", true)}`;
 }
 
 function postRow(p) {
@@ -952,6 +1009,7 @@ function postRow(p) {
     <h2 class="post-title"><a href="#/p/${esc(p.id)}">${esc(p.title)}</a></h2>
     ${postMedia(p)}
     ${p.body ? `<p class="post-snippet">${esc(snippet(p.body))}</p>` : ""}
+    ${pollHtml(p)}
     ${postFoot(p, false)}
   </article>`;
 }
@@ -1034,6 +1092,7 @@ function userView() {
     <div>
       <h1>${esc(name)}</h1>
       ${isStaff(name) ? `<span class="mod-pill" title="Moderator Glasa">${shieldIcon}Moderator</span>` : ""}
+      ${winnerPills(name)}
       <p class="feed-desc">${pluralPosts(list.length)} među poslednjih 300 na Glasu.</p>
     </div>
     <div class="profile-actions">
@@ -1068,6 +1127,7 @@ function postView() {
     <h1 class="post-title">${esc(p.title)}</h1>
     ${postMedia(p)}
     ${p.body ? `<div class="prose">${formatBody(p.body)}</div>` : ""}
+    ${pollHtml(p)}
     ${postFoot(p, true)}
   </article>`;
 
@@ -1372,6 +1432,11 @@ function newPostView() {
       <textarea id="np-body" name="body" rows="8" maxlength="${LIMITS.body}" data-draft="body" placeholder="Ovde možeš detaljnije">${esc(d.body)}</textarea>
     </label>
     <div class="field">
+      <span>Anketa (nije obavezno)</span>
+      ${[0, 1, 2, 3].map((i) => `<input class="np-poll" name="poll${i}" type="text" maxlength="40" data-draft="poll${i}" value="${esc(d["poll" + i] || "")}" placeholder="Opcija ${i + 1}${i < 2 ? "" : " (nije obavezna)"}" aria-label="Opcija ankete ${i + 1}">`).join("")}
+      <small>Popuni bar dve opcije da se objavi anketa. Svako može da glasa jednom, a glas može da promeni.</small>
+    </div>
+    <div class="field">
       <span>${uploadsEnabled ? "Slika, video ili audio (nije obavezno)" : "Slika (nije obavezno)"}</span>
       <div class="upload-row">
         <label class="btn" for="np-file" tabindex="0">${uploadsEnabled ? "Dodaj fajl" : "Dodaj sliku"}</label>
@@ -1451,7 +1516,7 @@ function notifsDialog() {
   $("#dlg").dataset.kind = "notifs";
 }
 
-const PUSH_LABELS = { messages: "Poruke u četovima", games: "Igre: poziv, prihvaćen poziv i tvoj potez", comments: "Komentari, odgovori i kad te neko spomene sa @ime" };
+const PUSH_LABELS = { messages: "Poruke u četovima", games: "Igre: poziv, prihvaćen poziv i tvoj potez", comments: "Komentari, odgovori i kad te neko spomene sa @ime", qotd: "Pitanje dana, svakog dana u 18h" };
 const PUSH_WHY = {
   config: "Push još nije podešen na ovom sajtu: u firebase-config.js treba popuniti pushConfig (uputstvo je u README.md).",
   ios: "Na iPhone-u prvo dodaj Glas na početni ekran (Podeli → Dodaj na početni ekran) i otvori ga sa ikonice.",
@@ -1829,6 +1894,17 @@ async function runAction(el) {
         if (state.route.name === "feed" && state.route.community === id) location.hash = "#/";
       } catch (e) { closeDialog(); toast(e.message); }
       return;
+    case "invite":
+      if (needLogin("Prijavi se da bi pozvao prijatelje.")) return;
+      return inviteDialog();
+    case "invite-copy": {
+      const link = inviteLink();
+      try { await navigator.clipboard.writeText(link); } catch (_) { const i = $("#invite-link"); i.select(); document.execCommand("copy"); }
+      return toast("Link je kopiran");
+    }
+    case "invite-share":
+      try { await navigator.share({ title: "Glas", text: "Dođi na Glas", url: inviteLink() }); } catch (_) { /* odustao */ }
+      return;
     case "close-dialog": return closeDialog();
     case "logout":
       await backend.logout();
@@ -1836,6 +1912,22 @@ async function runAction(el) {
       if (["new", "reports", "user"].includes(state.route.name)) location.hash = "#/";
       return;
     case "vote": return handleVote(el.dataset.kind, id, Number(v));
+    case "poll":
+      if (needLogin("Prijavi se da bi glasao.")) return;
+      try { await backend.votePoll(id, Number(v)); } catch (e) { toast(e.message); }
+      return;
+    case "react-open":
+      state.reactOpen = state.reactOpen === id ? "" : id;
+      return render();
+    case "react": {
+      if (needLogin("Prijavi se da bi reagovao.")) return;
+      const p = findContent("post", id);
+      const mine = p && p.reactions && p.reactions[state.user.uid];
+      state.reactOpen = "";
+      render();
+      try { await backend.reactPost(id, mine === v ? "" : v); } catch (e) { toast(e.message); }
+      return;
+    }
     case "sort": state.sort = v; return render();
     case "csort": state.commentSort = v; return render();
     case "collapse":
@@ -2024,6 +2116,7 @@ async function submitForm(form) {
           body: String(fd.get("body")),
           url: String(fd.get("url")),
           community: String(fd.get("community") || ""),
+          poll: [0, 1, 2, 3].map((i) => String(fd.get("poll" + i) || "")),
         });
         state.draft = { community: state.draft.community, title: "", body: "", url: "", image: "" };
         delete stats[state.user.username.toLowerCase()];

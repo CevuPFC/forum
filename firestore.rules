@@ -16,6 +16,8 @@ rules_version = '2';
 //  - profilnu sliku (kolekcija "profiles") menja samo vlasnik naloga; brisati je može i administrator
 //  - prijatelji (users/{uid}/friends): lična lista imena, vidi je i menja samo vlasnik
 //  - blokirani korisnici (users/{uid}/blocks): lična lista; blokirani ne može da ti piše ni da te poziva u igru
+//  - reakcije emodžijima (polje reactions na objavi ili poruci): svako menja samo svoju reakciju
+//  - ankete (polja poll i pollVotes na objavi): jedan glas po korisniku, menja se samo svoj
 //  - tabela rezultata (scores/{igra}/players/{ime}): svako upisuje samo svoj najbolji rezultat, može samo da se poveća
 //  - nedeljna tabela (weekly/{igra}_{godina}-W{nedelja}/players/{ime}): isto, ali po nedelji
 //  - online igre (kolekcija "matches"): vide ih samo dva igrača; potez sme da odigra samo igrač koji je na redu
@@ -90,6 +92,38 @@ service cloud.firestore {
     }
     function scoreMatchesVote(id) {
       return request.resource.data.score - resource.data.score == voteAfter(id) - voteBefore(id);
+    }
+
+    // Reakcije: mapa {uid: emoji} na objavi ili poruci. Korisnik sme da menja samo svoj ključ, i to na jedan od dozvoljenih emodžija.
+    // Lista mora da se poklapa sa REACTIONS u db.js.
+    function reactionsOf(d) {
+      return 'reactions' in d ? d.reactions : {};
+    }
+    function reactionOk() {
+      return emailOk()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        && request.resource.data.reactions is map
+        && request.resource.data.reactions.diff(reactionsOf(resource.data)).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in request.resource.data.reactions)
+            || request.resource.data.reactions[request.auth.uid] in ['👍', '💖', '😂', '😮', '😢', '🔥']);
+    }
+
+    // Anketa: poll je lista od 2 do 4 opcije (do 40 znakova), a pollVotes mapa {uid: indeks opcije}.
+    // Korisnik sme da menja samo svoj ključ, na postojeći indeks.
+    function pollOk(l) {
+      return l is list && l.size() >= 2 && l.size() <= 4
+        && l[0] is string && l[0].size() >= 1 && l[0].size() <= 40
+        && l[1] is string && l[1].size() >= 1 && l[1].size() <= 40
+        && (l.size() < 3 || (l[2] is string && l[2].size() >= 1 && l[2].size() <= 40))
+        && (l.size() < 4 || (l[3] is string && l[3].size() >= 1 && l[3].size() <= 40));
+    }
+    function pollVoteOk() {
+      return emailOk() && 'poll' in resource.data
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pollVotes'])
+        && request.resource.data.pollVotes.diff('pollVotes' in resource.data ? resource.data.pollVotes : {}).affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.pollVotes[request.auth.uid] is int
+        && request.resource.data.pollVotes[request.auth.uid] >= 0
+        && request.resource.data.pollVotes[request.auth.uid] < resource.data.poll.size();
     }
 
     // Administratori: dokument se pravi ručno u konzoli (ID dokumenta = UID korisnika)
@@ -221,7 +255,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt'])
         && request.resource.data.tokens is map && request.resource.data.tokens.size() <= 10
         && (!('prefs' in request.resource.data) || (request.resource.data.prefs is map
-            && request.resource.data.prefs.keys().hasOnly(['messages', 'games', 'comments'])));
+            && request.resource.data.prefs.keys().hasOnly(['messages', 'games', 'comments', 'qotd'])));
     }
 
     match /users/{uid} {
@@ -302,7 +336,7 @@ service cloud.firestore {
 
       allow create: if signedIn() && emailOk()
         && request.resource.data.keys().hasOnly(
-             ['title', 'body', 'url', 'community', 'authorId', 'authorName', 'createdAt', 'score', 'commentCount', 'imageId'])
+             ['title', 'body', 'url', 'community', 'authorId', 'authorName', 'createdAt', 'score', 'commentCount', 'imageId', 'poll'])
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.authorName == myName()
         && request.resource.data.title is string
@@ -316,12 +350,15 @@ service cloud.firestore {
         && isValidCommunity(request.resource.data.community)
         && (!adminOnlyForum(request.resource.data.community) || isAdmin())
         && (!('imageId' in request.resource.data) || (request.resource.data.imageId is string && request.resource.data.imageId.size() <= 40))
+        && (!('poll' in request.resource.data) || pollOk(request.resource.data.poll))
         && request.resource.data.score == 0
         && request.resource.data.commentCount == 0
         && request.resource.data.createdAt == request.time;
 
       allow update: if signedIn() && (
         (onlyChanges(['score']) && scoreMatchesVote(postId))
+        || reactionOk()
+        || pollVoteOk()
         || (onlyChanges(['commentCount'])
             && request.resource.data.commentCount == resource.data.commentCount + 1)
         // izmenu naslova, teksta i linka može samo autor objave
@@ -533,7 +570,8 @@ service cloud.firestore {
             && request.resource.data.replyTo.keys().hasOnly(['name', 'text'])
             && request.resource.data.replyTo.name is string && request.resource.data.replyTo.name.size() <= 20
             && request.resource.data.replyTo.text is string && request.resource.data.replyTo.text.size() <= 100));
-      allow update: if false;
+      // jedino što se menja na poruci su reakcije članova četa
+      allow update: if chatMember(cid) && !dmBlocked(cid) && reactionOk();
       // Svoju poruku briše autor, a istekle poruke može da obriše bilo koji član četa
       allow delete: if chatMember(cid) && (resource.data.authorId == request.auth.uid || resource.data.expiresAt <= request.time);
     }
