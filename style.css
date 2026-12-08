@@ -928,7 +928,8 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .c-mute { font-style: normal; font-size: 0.85rem; opacity: 0.8; }
 
 /* Slike u četu */
-.c-attach { flex: none; align-self: flex-end; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); font-size: 1.15rem; cursor: pointer; }
+.c-attach { flex: none; align-self: flex-end; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; transition: color 0.15s, background 0.15s; }
+.c-attach:hover, .c-attach:active { color: var(--primary); background: var(--surface-2); }
 .c-img-btn { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; }
 .c-msg.mine .c-img-btn { margin-left: auto; }
 .c-img { display: block; width: 260px; max-width: 100%; height: auto; max-height: 320px; border-radius: 14px; object-fit: cover; }

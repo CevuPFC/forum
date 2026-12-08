@@ -361,7 +361,7 @@ function conversation(box, ctx, user, cid) {
       <div class="c-replybar" hidden></div>
       <div class="c-imgbar" hidden></div>
       <form class="c-send" data-cform="send" autocomplete="off">
-        <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku">📷</button>
+        <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17.5l4.6-4.6a1.5 1.5 0 0 1 2.1 0l2.3 2.3 2.2-2.2a1.5 1.5 0 0 1 2.1 0L21 16"/></svg></button>
         <input type="file" name="file" accept="image/*" hidden>
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka"></textarea>
         <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
