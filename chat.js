@@ -121,13 +121,14 @@ function list(box, ctx, user) {
   function draw() {
     const seen = read(SEEN_KEY)[user.uid] || {};
     const chats = visibleChats(ctx.chats(), user.uid, blocksOf(ctx));
+    ctx.loadPhotos(chats.filter((c) => c.type !== "group").map((c) => chatTitle(c, user.uid)), draw);
     ul.innerHTML = chats.length
       ? chats.map((c) => {
         const unread = c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0);
         const title = chatTitle(c, user.uid);
         const preview = c.lastBy ? `${c.type === "group" || c.lastBy === user.username ? esc(c.lastBy) + ": " : ""}${esc(c.lastText)}` : "Još nema poruka";
         return `<li><a class="c-row${unread ? " unread" : ""}" href="#/cet/${esc(c.id)}">
-          <span class="c-ava" aria-hidden="true">${c.type === "group" ? "👥" : esc(title.slice(0, 1).toUpperCase())}</span>
+          <span class="c-ava" aria-hidden="true">${c.type === "group" ? "👥" : ctx.photo(title) ? `<img src="${esc(ctx.photo(title))}" alt="">` : esc(title.slice(0, 1).toUpperCase())}</span>
           <span class="c-row-main"><strong>${esc(title)}</strong><span class="c-prev">${preview}</span></span>
           <span class="c-row-end">${c.lastBy ? `<time>${timeOf(c.lastAt)}</time>` : ""}${unread ? `<i class="c-dot" aria-label="nepročitano"></i>` : ""}</span>
         </a></li>`;

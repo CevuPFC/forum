@@ -816,3 +816,5 @@ label.btn { cursor: pointer; }
 /* Zmijice i Blast: dodir u igri ne skroluje stranicu (tabela rezultata ispod ostaje skrolabilna) */
 .in-game, .in-game body { overscroll-behavior: none; }
 .in-game .g-box, .in-game .g-dpad button { touch-action: none; }
+.c-ava { overflow: hidden; }
+.c-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }

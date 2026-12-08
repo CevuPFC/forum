@@ -850,6 +850,13 @@ function chatView() {
     refresh: () => { renderSidebar(); renderBottomNav(); },
     toast,
     format: formatBody,
+    photo: photoOf,
+    // učitaj slike za imena koja još nemamo, pa javi kad stignu
+    loadPhotos: (names, done) => {
+      const todo = [...new Set(names.map((n) => String(n || "").toLowerCase()))].filter((n) => n && !(n in photos)).slice(0, 80);
+      if (!todo.length) return;
+      backend.loadPhotos(todo).then((map) => { todo.forEach((n) => { photos[n] = map[n] || ""; }); done(); }, () => {});
+    },
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
   }, id);
   el.dataset.mounted = "1";
