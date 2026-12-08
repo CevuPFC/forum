@@ -856,6 +856,8 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
   /* prelaz između ekrana */
   :root:not([data-dm-motion="off"]):not([data-dm-lite="on"]) #main.page-in { animation: page-in 0.2s ease-out; }
   :root:not([data-dm-motion="off"]):not([data-dm-lite="on"]) #main.page-back { animation: page-back 0.2s ease-out; }
+  /* čet je preko celog ekrana (position: fixed); transform na #main bi ga tokom prelaza pomerio ispod gornje trake */
+  body.in-chat #main { animation: none !important; transform: none !important; }
 }
 @keyframes page-in { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
 @keyframes page-back { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: none; } }

@@ -38,6 +38,7 @@ window.addEventListener("hashchange", () => {
   if (!phone()) return;
   const main = document.getElementById("main");
   main.classList.remove("page-in", "page-back");
+  if (/^#\/cet\/./.test(h)) return; // čet je preko celog ekrana, bez prelaza (vidi style.css)
   void main.offsetWidth; // ponovo pokreni animaciju
   main.classList.add(isBack ? "page-back" : "page-in");
 });
