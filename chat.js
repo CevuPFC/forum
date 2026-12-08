@@ -233,9 +233,10 @@ function conversation(box, ctx, user, cid) {
     if (vv) box.style.setProperty("--vvh", vv.height + "px");
     box.style.setProperty("--vvt", vt + "px");
     // Ako je neki roditelj (npr. #main sa transform-om) pomerio čet koji je "fixed", vrati ga na vrh ekrana.
-    if (getComputedStyle(box).position === "fixed") {
-      const d = box.getBoundingClientRect().top - vt;
-      if (Math.abs(d) > 1) box.style.setProperty("--vvt", vt - d + "px");
+    // Samo kad tastatura nije otvorena: na iPhone-u se uz tastaturu pomera i vidljivi deo ekrana, pa tada ne dirati.
+    if (vt < 1 && getComputedStyle(box).position === "fixed") {
+      const d = box.getBoundingClientRect().top;
+      if (Math.abs(d) > 1) box.style.setProperty("--vvt", -d + "px");
     }
     if (atEnd && el) el.scrollTop = el.scrollHeight;
   };
