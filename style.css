@@ -829,3 +829,44 @@ label.btn { cursor: pointer; }
 
 /* nedeljna tabela: izbor perioda */
 .g-top-tabs { display: flex; gap: 6px; margin: 0 0 8px; }
+
+/* ---- app osećaj na telefonu (appfeel.js) ---- */
+.app-back, .app-title { display: none; }
+
+/* bez označavanja teksta, plavog treptaja i zumiranja dvostrukim dodirom; tekst objava i poruka može da se kopira */
+@media (hover: none) and (pointer: coarse) {
+  html { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .prose, .c-bubble, .post-body, input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+  /* pritisak: dugme se malo spusti */
+  .btn, .pill, .icon-btn, .vote, .bn-item, .bn-plus, .g-card, .c-row, .app-back { transition: transform 0.08s ease, opacity 0.08s ease; }
+  .btn:active, .pill:active, .icon-btn:active, .vote:active, .bn-item:active, .bn-plus:active, .g-card:active, .c-row:active, .app-back:active { transform: scale(0.95); opacity: 0.85; }
+}
+/* u aplikaciji nema "gumenog" povlačenja i osvežavanja stranice */
+@media (display-mode: standalone) { html, body { overscroll-behavior-y: none; } }
+html.is-native, html.is-native body { overscroll-behavior-y: none; }
+
+@media (max-width: 760px) {
+  /* unutrašnji ekrani: dugme nazad + naslov umesto logoa i pretrage */
+  html[data-sub="1"] .brand, html[data-sub="1"] .search { display: none; }
+  html[data-sub="1"] .topbar-inner { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "back title actions"; gap: 6px; }
+  html[data-sub="1"] .app-back { display: grid; grid-area: back; place-items: center; width: 40px; height: 40px; margin-left: -6px; background: transparent; border: 0; border-radius: 50%; color: var(--ink); cursor: pointer; }
+  html[data-sub="1"] .app-title { display: block; grid-area: title; font-weight: 700; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* prelaz između ekrana */
+  :root:not([data-dm-motion="off"]):not([data-dm-lite="on"]) #main.page-in { animation: page-in 0.2s ease-out; }
+  :root:not([data-dm-motion="off"]):not([data-dm-lite="on"]) #main.page-back { animation: page-back 0.2s ease-out; }
+}
+@keyframes page-in { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
+@keyframes page-back { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: none; } }
+
+/* skeleton: tri "objave" koje svetlucaju dok se podaci učitavaju */
+.skeleton + .skeleton { margin-top: 14px; }
+.skeleton span { position: relative; overflow: hidden; }
+:root:not([data-dm-motion="off"]):not([data-dm-lite="on"]) .skeleton span::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.08), transparent);
+  animation: sk-shimmer 1.3s infinite;
+}
+@keyframes sk-shimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .skeleton span::after, #main.page-in, #main.page-back { animation: none !important; } }

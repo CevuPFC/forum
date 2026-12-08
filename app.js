@@ -4,6 +4,7 @@ import { COMMUNITIES, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getC
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
 import { isNative, APK_URL, initNative } from "./native.js";
+import "./appfeel.js";
 import { mountGames, unmountGames, gameName } from "./games.js";
 import { mountChat, unmountChat, chatUnread } from "./chat.js";
 
@@ -863,7 +864,7 @@ function chatView() {
   return null;
 }
 
-const loadingView = () => `<div class="panel skeleton" aria-busy="true"><span></span><span></span><span></span></div>`;
+const loadingView = () => `<div aria-busy="true" aria-label="Učitavam">${'<div class="panel skeleton"><span></span><span></span><span></span></div>'.repeat(3)}</div>`;
 
 function gateView() {
   return `<div class="panel empty">
