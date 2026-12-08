@@ -362,7 +362,9 @@ function conversation(box, ctx, user, cid) {
       <div class="c-imgbar" hidden></div>
       <form class="c-send" data-cform="send" autocomplete="off">
         <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17.5l4.6-4.6a1.5 1.5 0 0 1 2.1 0l2.3 2.3 2.2-2.2a1.5 1.5 0 0 1 2.1 0L21 16"/></svg></button>
+        <button type="button" class="c-attach c-cam" data-act="pick-cam" aria-label="Slikaj"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a1 1 0 0 0 .8-.4l.9-1.2a1 1 0 0 1 .8-.4h3.6a1 1 0 0 1 .8.4l.9 1.2a1 1 0 0 0 .8.4h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></button>
         <input type="file" name="file" accept="image/*" hidden>
+        <input type="file" name="shot" accept="image/*" capture="environment" hidden>
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka"></textarea>
         <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
           <svg class="c-send-i" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 20.5v-6.7l9-1.8-9-1.8V3.5L21.5 12z" fill="currentColor"/></svg></button>
@@ -431,7 +433,7 @@ function conversation(box, ctx, user, cid) {
 
   box.addEventListener("change", (e) => {
     const input = e.target;
-    if (!input || input.name !== "file" || !input.files || !input.files[0]) return;
+    if (!input || input.type !== "file" || !input.files || !input.files[0]) return;
     const file = input.files[0];
     input.value = "";
     run(async () => { pendingImg = await shrinkImage(file); renderImgBar(); });
@@ -455,6 +457,7 @@ function conversation(box, ctx, user, cid) {
     const act = t.dataset.act;
     if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
     else if (act === "mute") run(() => ctx.setMuted(cid, !muted()));
+    else if (act === "pick-cam") { const i = body.querySelector("input[name=shot]"); if (i) i.click(); }
     else if (act === "pick-img") { const i = body.querySelector("input[type=file]"); if (i) i.click(); }
     else if (act === "img-x") { pendingImg = ""; renderImgBar(); }
     else if (act === "img-open") {

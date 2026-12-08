@@ -939,3 +939,5 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .c-imgbar button { border: 0; background: var(--surface-2); color: var(--ink); width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
 .c-lightbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.92); display: flex; align-items: center; justify-content: center; padding: 12px; cursor: zoom-out; }
 .c-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.c-send .c-attach + .c-attach { margin-left: -6px; }
+@media (pointer: fine) { .c-cam { display: none; } } /* na računaru nema kamere za dugme, ostaje izbor fajla */
