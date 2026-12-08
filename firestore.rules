@@ -252,8 +252,9 @@ service cloud.firestore {
     match /push/{uid} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'updatedAt'])
-        && request.resource.data.tokens is map && request.resource.data.tokens.size() <= 10
+        && request.resource.data.keys().hasOnly(['tokens', 'prefs', 'muted', 'updatedAt'])
+        && (!('tokens' in request.resource.data) || (request.resource.data.tokens is map && request.resource.data.tokens.size() <= 10))
+        && (!('muted' in request.resource.data) || (request.resource.data.muted is list && request.resource.data.muted.size() <= 100))
         && (!('prefs' in request.resource.data) || (request.resource.data.prefs is map
             && request.resource.data.prefs.keys().hasOnly(['messages', 'games', 'comments', 'qotd'])));
     }
@@ -308,6 +309,17 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['name', 'createdAt'])
           && request.resource.data.name is string
           && request.resource.data.name.lower() == fid
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+
+      // Sačuvane objave: users/{uid}/saved/{id objave}. Lična lista, vidi je i menja samo vlasnik.
+      match /saved/{pid} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && pid.size() <= 128
+          && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time;
         allow update: if false;
         allow delete: if signedIn() && request.auth.uid == uid;

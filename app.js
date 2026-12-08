@@ -43,6 +43,10 @@ const state = {
   chats: [],
   friends: [], // [{ id, name }] moji prijatelji, po abecedi
   blocks: [], // [{ id, name }] blokirani korisnici
+  saved: [], // [id objave] sačuvane objave, najnovije prve
+  savedReady: false,
+  savedExtra: {}, // id -> objava (ili null) za sačuvane objave koje nisu među poslednjih 300
+  muted: [], // [id četa] utišani četovi
   staff: new Set(),
 };
 
@@ -59,6 +63,9 @@ let chatSeen = null; // zadnje poznato vreme poslednje poruke po četu (za obave
 const chatListeners = new Set();
 let unsubFriends = null;
 let unsubBlocks = null;
+let unsubSaved = null;
+let unsubMuted = null;
+const savedSubbed = new Set(); // id-ovi sačuvanih objava koje nisu u glavnom spisku pa ih pratimo pojedinačno
 const friendListeners = new Set();
 let unsubStaff = null;
 let notifSeen = null; // ID-evi notifikacija koje su već stigle (da se za nove pokaže poruka)
@@ -348,6 +355,7 @@ function parseRoute() {
     case "igre": return { name: "games", game: parts[1] || "", match: parts[2] || "" };
     case "cet": return { name: "chat", chat: parts[1] || "" };
     case "ljudi": return { name: "people" };
+    case "sacuvano": return { name: "saved" };
     case "pozovi": return { name: "invite", from: parts[1] || "" };
     default: return { name: "feed", community: "" };
   }
@@ -375,6 +383,10 @@ function onRoute() {
   unmountGames();
   unmountChat();
   state.reply = null;
+  savedSubbed.clear();
+  state.savedExtra = {};
+
+  if (state.route.name === "saved") ensureSavedSubs();
 
   if (state.route.name === "post") {
     state.post = undefined;
@@ -456,6 +468,11 @@ function syncUserSubs() {
   state.friends = [];
   if (unsubBlocks) { unsubBlocks(); unsubBlocks = null; }
   state.blocks = [];
+  if (unsubSaved) { unsubSaved(); unsubSaved = null; }
+  state.saved = [];
+  state.savedReady = false;
+  if (unsubMuted) { unsubMuted(); unsubMuted = null; }
+  state.muted = [];
   const cr = $("#main .chat-root");
   if (cr) delete cr.dataset.mounted;
   // Prijava ili odjava menja šta igre smeju da prikažu: ponovo ih pokreni pri sledećem iscrtavanju.
@@ -475,11 +492,22 @@ function syncUserSubs() {
       renderBottomNav();
       renderData();
     });
+    unsubSaved = backend.subscribeSaved(state.user.uid, (ids) => {
+      state.saved = ids;
+      state.savedReady = true;
+      ensureSavedSubs();
+      renderData();
+    });
+    unsubMuted = backend.subscribeMuted(state.user.uid, (ids) => {
+      state.muted = ids;
+      chatListeners.forEach((fn) => fn());
+      renderData();
+    });
     unsubChats = backend.subscribeChats(state.user.uid, (list) => {
       const me = state.user && state.user.username;
       if (chatSeen) {
         const viewing = state.route.name === "chat" ? state.route.chat : "";
-        const fresh = list.find((c) => c.lastBy && c.lastBy !== me && !isBlocked(c.lastBy) && c.id !== viewing && c.lastAt > (chatSeen.get(c.id) || 0));
+        const fresh = list.find((c) => c.lastBy && c.lastBy !== me && !isBlocked(c.lastBy) && !state.muted.includes(c.id) && c.id !== viewing && c.lastAt > (chatSeen.get(c.id) || 0));
         if (fresh) toast(`${fresh.lastBy}: ${fresh.lastText.slice(0, 40)}`);
       }
       chatSeen = new Map(list.map((c) => [c.id, c.lastAt]));
@@ -569,6 +597,7 @@ function render() {
       case "games": html = gamesView(); break;
       case "chat": html = chatView(); break;
       case "people": html = peopleView(); break;
+      case "saved": html = savedView(); break;
       case "invite": setTimeout(() => { location.hash = "#/"; }, 0); html = loadingView(); break; // već ima nalog
       default: html = feedView();
     }
@@ -636,6 +665,7 @@ function updateTitle() {
   else if (r.name === "reports") t = "Prijave | Glas";
   else if (r.name === "chat") t = "Četovi | Glas";
   else if (r.name === "people") t = "Ljudi | Glas";
+  else if (r.name === "saved") t = "Sačuvano | Glas";
   else if (r.name === "invite") t = "Poziv | Glas";
   else if (r.name === "games") t = `${gameName(r.game) || "Igre"} | Glas`;
   const u = unreadCount();
@@ -701,6 +731,7 @@ function renderSidebar() {
       <li><a class="side-link" href="#/cet"${cur(r.name === "chat")}>${emo({ emoji: "💬", color: "#2FB4FF" })}Četovi${chatsUnread() ? `<span class="count">${chatsUnread()}</span>` : ""}</a></li>
       <li><a class="side-link" href="#/igre"${cur(r.name === "games")}>${emo({ emoji: "🎮", color: "#6D4AFF" })}Igre${gamesPending() ? `<span class="count">${gamesPending()}</span>` : ""}</a></li>
       <li><a class="side-link" href="#/ljudi"${cur(r.name === "people")}>${emo({ emoji: "🔎", color: "#22C39A" })}Ljudi</a></li>
+      <li><a class="side-link" href="#/sacuvano"${cur(r.name === "saved")}>${emo({ emoji: "⭐", color: "#F5B301" })}Sačuvano${state.saved.length ? `<span class="count">${state.saved.length}</span>` : ""}</a></li>
     </ul>
     ${newForumButton()}`;
 }
@@ -805,6 +836,32 @@ function inviteDialog() {
     <button class="btn" type="button" data-action="close-dialog">Zatvori</button></div>`);
 }
 
+// Sačuvane objave koje nisu u glavnom spisku (poslednjih 300) prate se pojedinačno, da se i one osvežavaju.
+function ensureSavedSubs() {
+  if (state.route.name !== "saved" || !backend || !state.user) return;
+  const inFeed = new Set(state.posts.map((p) => p.id));
+  state.saved.filter((id) => !inFeed.has(id) && !savedSubbed.has(id)).forEach((id) => {
+    savedSubbed.add(id);
+    const set = (p) => { state.savedExtra[id] = p; renderData(); };
+    routeSubs.push(backend.subscribePost(id, set, () => set(null)));
+  });
+}
+
+function savedView() {
+  if (!state.user) {
+    return `<div class="panel empty"><h2>Sačuvano</h2><p>Prijavi se da vidiš objave koje si sačuvao.</p><button class="btn btn-primary" type="button" data-action="auth" data-value="login">Prijavi se</button></div>`;
+  }
+  if (!state.savedReady) return loadingView();
+  const list = state.saved
+    .map((id) => state.posts.find((p) => p.id === id) || state.savedExtra[id])
+    .filter((p) => p && !isBlocked(p.authorName));
+  const head = `<section class="feed-head"><div class="feed-title">${emo({ emoji: "⭐", color: "#F5B301" }, "lg")}<h1>Sačuvano</h1></div>
+    <p class="feed-desc">Objave koje si sačuvao zvezdicom. Vidiš ih samo ti.</p></section>`;
+  return head + (list.length
+    ? `<div class="feed">${list.map(postRow).join("")}</div>`
+    : `<div class="panel empty"><h2>Još ništa nisi sačuvao</h2><p>Dodirni ☆ ispod objave da je sačuvaš za kasnije.</p><a class="btn" href="#/">Na objave</a></div>`);
+}
+
 function peopleView() {
   const main = $("#main");
   const old = main.querySelector(".people-root");
@@ -890,6 +947,8 @@ function chatView() {
     friends: () => state.friends,
     onFriends: (fn) => { friendListeners.add(fn); return () => friendListeners.delete(fn); },
     blocks: () => state.blocks,
+    muted: () => state.muted,
+    setMuted: (cid, on) => backend.setMuted(cid, on, state.muted),
     refresh: () => { renderSidebar(); renderBottomNav(); },
     toast,
     format: formatBody,
@@ -990,12 +1049,18 @@ function pollHtml(p) {
   }).join("")}<p class="poll-n"><b>${total}</b> <span>${total === 1 ? "glas" : "glasova"}</span></p></div>`;
 }
 
+function savePill(id) {
+  const on = state.saved.includes(id);
+  return `<button class="pill ghost save${on ? " on" : ""}" type="button" data-action="save-post" data-id="${esc(id)}" aria-pressed="${on}" aria-label="${on ? "Ukloni iz sačuvanih" : "Sačuvaj objavu"}">${on ? "★" : "☆"}</button>`;
+}
+
 function postFoot(p, full) {
   return `<footer class="post-foot">
     ${votePill("posts", p.id, p.score, state.myVotes[p.id] || 0)}
     ${full
       ? `<span class="pill" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</span>`
       : `<a class="pill" href="#/p/${esc(p.id)}" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</a>`}
+    ${state.user ? savePill(p.id) : ""}
     ${canReport(p) ? `<button class="pill ghost" type="button" data-action="report" data-type="post" data-id="${esc(p.id)}">${icon.flag} Prijavi</button>` : ""}
     ${full && canEdit(p) ? `<button class="pill ghost" type="button" data-action="edit-post" data-id="${esc(p.id)}">✎ Izmeni</button>` : ""}
     ${canDelete(p) ? `<button class="pill ghost danger" type="button" data-action="delete-post" data-id="${esc(p.id)}">${icon.trash} Obriši</button>` : ""}
@@ -1565,6 +1630,7 @@ function forumsDialog() {
     <ul class="forum-list sidebar-list" style="list-style:none;padding:0;margin:0">
       <li><a class="side-link" href="#/"${cur(r.name === "feed" && !r.community)}>${emo(ALL_FORUMS)}Sve objave</a></li>
       ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}</a></li>`).join("")}
+      ${state.user ? `<li><a class="side-link" href="#/sacuvano">${emo({ emoji: "⭐", color: "#F5B301" })}Sačuvano</a></li>` : ""}
       ${state.user && state.user.isAdmin ? `<li><a class="side-link" href="#/prijave">${emo({ emoji: "🚩", color: "#FF4FA3" })}Prijave</a></li>` : ""}
     </ul>
     ${newForumButton()}`);
@@ -1804,7 +1870,7 @@ async function handleVote(kind, id, value) {
 }
 
 function findContent(type, id) {
-  if (type === "post") return state.post && state.post.id === id ? state.post : state.posts.find((p) => p.id === id);
+  if (type === "post") return state.post && state.post.id === id ? state.post : state.posts.find((p) => p.id === id) || state.savedExtra[id];
   return state.comments.find((c) => c.id === id);
 }
 
@@ -1912,6 +1978,10 @@ async function runAction(el) {
       if (["new", "reports", "user"].includes(state.route.name)) location.hash = "#/";
       return;
     case "vote": return handleVote(el.dataset.kind, id, Number(v));
+    case "save-post":
+      if (needLogin("Prijavi se da sačuvaš objavu.")) return;
+      try { await backend.savePost(id, !state.saved.includes(id), state.saved.length); } catch (e) { toast(e.message); }
+      return;
     case "poll":
       if (needLogin("Prijavi se da bi glasao.")) return;
       try { await backend.votePoll(id, Number(v)); } catch (e) { toast(e.message); }

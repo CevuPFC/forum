@@ -131,7 +131,7 @@ function list(box, ctx, user) {
         return `<li><a class="c-row${unread ? " unread" : ""}" href="#/cet/${esc(c.id)}">
           <span class="c-ava" aria-hidden="true">${c.type === "group" ? "👥" : ctx.photo(title) ? `<img src="${esc(ctx.photo(title))}" alt="">` : esc(title.slice(0, 1).toUpperCase())}</span>
           <span class="c-row-main"><strong>${esc(title)}</strong><span class="c-prev">${preview}</span></span>
-          <span class="c-row-end">${c.lastBy ? `<time>${timeOf(c.lastAt)}</time>` : ""}${unread ? `<i class="c-dot" aria-label="nepročitano"></i>` : ""}</span>
+          <span class="c-row-end">${(ctx.muted ? ctx.muted() : []).includes(c.id) ? `<i class="c-mute" aria-label="utišano">🔕</i>` : ""}${c.lastBy ? `<time>${timeOf(c.lastAt)}</time>` : ""}${unread ? `<i class="c-dot" aria-label="nepročitano"></i>` : ""}</span>
         </a></li>`;
       }).join("")
       : `<li class="c-empty">Još nemaš četova. Upiši korisničko ime i pošalji prvu poruku.</li>`;
@@ -253,6 +253,8 @@ function conversation(box, ctx, user, cid) {
     if (ctx.refresh) ctx.refresh();
   }
 
+  const muted = () => (ctx.muted ? ctx.muted() : []).includes(cid);
+
   function renderHead() {
     if (!chat) { head.innerHTML = ""; return; }
     const title = chatTitle(chat, user.uid);
@@ -264,6 +266,7 @@ function conversation(box, ctx, user, cid) {
       </div>
       <button type="button" class="c-more" data-act="menu" aria-label="Opcije" aria-expanded="${menuOpen || confirmLeave || confirmBlock || addOpen}">⋯</button>
       <div class="c-actions${menuOpen || confirmLeave || confirmBlock || addOpen ? " open" : ""}">
+        <button type="button" class="btn btn-small ghost" data-act="mute" aria-pressed="${muted()}">${muted() ? "🔔 Uključi obaveštenja" : "🔕 Utišaj"}</button>
         ${isGroup ? `<button type="button" class="btn btn-small ghost" data-act="add">Dodaj člana</button>
           ${confirmLeave
             ? `<button type="button" class="btn btn-small btn-danger" data-act="leave-yes">Da, napusti</button><button type="button" class="btn btn-small ghost" data-act="leave-no">Ne</button>`
@@ -426,6 +429,7 @@ function conversation(box, ctx, user, cid) {
     }
     const act = t.dataset.act;
     if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
+    else if (act === "mute") run(() => ctx.setMuted(cid, !muted()));
     else if (act === "add") { addOpen = !addOpen; renderHead(); const i = head.querySelector("input"); if (i) i.focus(); }
     else if (act === "leave") { confirmLeave = true; renderHead(); }
     else if (act === "leave-no") { confirmLeave = false; renderHead(); }

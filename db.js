@@ -33,6 +33,8 @@
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
 //  setQotdQuestion(dan, pitanje)                      (Pitanje dana; pitanje postavlja administrator)
+//  subscribeSaved(uid, cb) -> [id objave], savePost(id, on, trenutniBroj) (sačuvane objave, najviše SAVED_MAX)
+//  subscribeMuted(uid, cb) -> [id četa], setMuted(chatId, on, trenutnaLista)   (utišani četovi: nema obaveštenja za njih)
 //  subscribeBlocks(uid, cb), blockUser(ime, trenutniBroj), unblockUser(ime)   (blokirani korisnici, najviše BLOCKS_MAX)
 //  updatePost(id, {title,body,url})                     (izmena objave, samo autor)
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
@@ -262,6 +264,8 @@ const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
 
 export const FRIENDS_MAX = 100;
 export const BLOCKS_MAX = 200;
+export const SAVED_MAX = 100; // sačuvanih objava po korisniku
+export const MUTED_MAX = 100; // utišanih četova po korisniku
 // Reakcije: mapa {uid: emoji} na objavi ili poruci; jedan emoji po korisniku. Ista lista mora da stoji u firestore.rules.
 export const REACTIONS = ["👍", "💖", "😂", "😮", "😢", "🔥"];
 export const SCORE_GAMES = ["zmijice", "blast", "tetris"];
@@ -939,6 +943,47 @@ async function createFirebaseBackend(config, pushCfg) {
       try {
         await deleteDoc(doc(db, "users", me.uid, "blocks", String(username).toLowerCase()));
       } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Sačuvane objave: users/{uid}/saved/{id objave}. Lična lista, vidi je i menja samo vlasnik.
+    subscribeSaved(uid, cb) {
+      const q = query(collection(db, "users", uid, "saved"), orderBy("createdAt", "desc"), limit(SAVED_MAX));
+      return watch(q, (s) => s.docs.map((d) => d.id), cb, () => {});
+    },
+
+    async savePost(id, on, current) {
+      const me = need();
+      if (on && (current || 0) >= SAVED_MAX) throw fail(`Možeš da sačuvaš najviše ${SAVED_MAX} objava.`);
+      const ref = doc(db, "users", me.uid, "saved", String(id));
+      try {
+        if (on) await setDoc(ref, { createdAt: serverTimestamp() });
+        else await deleteDoc(ref);
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Čuvanje nije uspelo. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw friendlyError(e);
+      }
+    },
+
+    // Utišani četovi: lista id-ova u push/{uid}.muted. Server ne šalje obaveštenja za njih, a Glas ne prikazuje poruku na vrhu.
+    subscribeMuted(uid, cb) {
+      return onSnapshot(doc(db, "push", uid),
+        (d) => cb(d.exists() && Array.isArray(d.data().muted) ? d.data().muted : []),
+        () => cb([]));
+    },
+
+    async setMuted(chatId, on, current) {
+      const me = need();
+      const list = (current || []).filter((x) => x !== chatId);
+      if (on) list.push(chatId);
+      if (list.length > MUTED_MAX) throw fail(`Možeš da utišaš najviše ${MUTED_MAX} četova.`);
+      try {
+        await setDoc(doc(db, "push", me.uid), { muted: list, updatedAt: serverTimestamp() }, { merge: true });
+      } catch (e) {
+        if (e && e.code === "permission-denied")
+          throw fail("Utišavanje nije sačuvano. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
         throw friendlyError(e);
       }
     },
@@ -1834,6 +1879,32 @@ function createDemoBackend() {
       const id = String(username).toLowerCase();
       data.blocks = data.blocks || {};
       data.blocks[m.uid] = (data.blocks[m.uid] || []).filter((b) => b.id !== id);
+      save();
+    },
+
+    // Sačuvane objave i utišani četovi (demo): data.saved = { uid: [{ id, createdAt }] }, data.muted = { uid: [chatId] }
+    subscribeSaved(uid, cb) {
+      return sub(() => ((data.saved || {})[uid] || []).slice().sort((a, b) => b.createdAt - a.createdAt).map((x) => x.id), cb);
+    },
+    async savePost(id, on, current) {
+      const m = need();
+      if (on && (current || 0) >= SAVED_MAX) throw fail(`Možeš da sačuvaš najviše ${SAVED_MAX} objava.`);
+      data.saved = data.saved || {};
+      const list = (data.saved[m.uid] || []).filter((x) => x.id !== id);
+      if (on) list.push({ id, createdAt: Date.now() });
+      data.saved[m.uid] = list;
+      save();
+    },
+    subscribeMuted(uid, cb) {
+      return sub(() => (data.muted || {})[uid] || [], cb);
+    },
+    async setMuted(chatId, on, current) {
+      const m = need();
+      const list = (current || []).filter((x) => x !== chatId);
+      if (on) list.push(chatId);
+      if (list.length > MUTED_MAX) throw fail(`Možeš da utišaš najviše ${MUTED_MAX} četova.`);
+      data.muted = data.muted || {};
+      data.muted[m.uid] = list;
       save();
     },
 

@@ -921,3 +921,8 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .poll-opt.on { border-color: var(--primary); }
 .poll-t { min-width: 0; overflow-wrap: anywhere; }
 .poll-n { margin: 2px 0 0; color: var(--ink-3); font-size: 0.85rem; }
+
+/* Sačuvane objave i utišani četovi */
+.pill.save { font-size: 1.05rem; line-height: 1; }
+.pill.save.on { color: #F5B301; }
+.c-mute { font-style: normal; font-size: 0.85rem; opacity: 0.8; }
