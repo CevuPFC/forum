@@ -208,12 +208,31 @@ function conversation(box, ctx, user, cid) {
   let confirmLeave = false;
   let confirmBlock = false;
   let addOpen = false;
+  let menuOpen = false;
+  let selId = "";
   let headSig = "";
 
   box.innerHTML = `
-    <a class="g-back" href="#/cet">← Četovi</a>
-    <div class="c-head"></div>
+    <div class="c-top"><a class="g-back" href="#/cet" aria-label="Nazad na četove">←<span class="c-back-t"> Četovi</span></a>
+    <div class="c-head"></div></div>
     <div class="c-body"><p class="g-note">Učitavam…</p></div>`;
+  // Na telefonu je čet preko celog ekrana (bez donje trake), i prati visinu ekrana kad se otvori tastatura.
+  box.classList.add("c-conv");
+  document.body.classList.add("in-chat");
+  const vv = window.visualViewport;
+  const fit = () => {
+    if (!vv) return;
+    const el = box.querySelector(".c-msgs");
+    const atEnd = el && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    box.style.setProperty("--vvh", vv.height + "px");
+    box.style.setProperty("--vvt", vv.offsetTop + "px");
+    if (atEnd) el.scrollTop = el.scrollHeight;
+  };
+  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit(); }
+  onCleanup(() => {
+    document.body.classList.remove("in-chat");
+    if (vv) { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); }
+  });
   const head = box.querySelector(".c-head");
   const body = box.querySelector(".c-body");
 
@@ -239,7 +258,8 @@ function conversation(box, ctx, user, cid) {
         <h1 class="g-title">${isGroup ? "👥 " : ""}${esc(title)}</h1>
         ${isGroup ? `<p class="g-note">${chat.memberNames.map(esc).join(", ")}</p>` : ""}
       </div>
-      <div class="c-actions">
+      <button type="button" class="c-more" data-act="menu" aria-label="Opcije" aria-expanded="${menuOpen || confirmLeave || confirmBlock || addOpen}">⋯</button>
+      <div class="c-actions${menuOpen || confirmLeave || confirmBlock || addOpen ? " open" : ""}">
         ${isGroup ? `<button type="button" class="btn btn-small ghost" data-act="add">Dodaj člana</button>
           ${confirmLeave
             ? `<button type="button" class="btn btn-small btn-danger" data-act="leave-yes">Da, napusti</button><button type="button" class="btn btn-small ghost" data-act="leave-no">Ne</button>`
@@ -258,7 +278,7 @@ function conversation(box, ctx, user, cid) {
   function msgHtml() {
     const blocked = new Set(blocksOf(ctx).map((b) => b.id));
     const live = msgs.filter((m) => m.expiresAt > Date.now() && !blocked.has(String(m.authorName).toLowerCase()));
-    if (!live.length) return `<p class="c-empty">Još nema poruka. Napiši prvu.</p>`;
+    if (!live.length) return `<p class="c-empty">Još nema poruka. Napiši prvu. Poruke se brišu posle ${CHAT_DAYS} dana.</p>`;
     let out = "";
     let lastDay = "";
     let lastAuthor = "";
@@ -268,7 +288,7 @@ function conversation(box, ctx, user, cid) {
       const mine = m.authorId === user.uid;
       const showName = chat.type === "group" && !mine && lastAuthor !== m.authorId;
       lastAuthor = m.authorId;
-      out += `<div class="c-msg ${mine ? "mine" : "theirs"}" data-id="${esc(m.id)}">
+      out += `<div class="c-msg ${mine ? "mine" : "theirs"}${selId === m.id || pendingReport === m.id ? " sel" : ""}" data-id="${esc(m.id)}">
         ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
         <div class="c-bubble">${ctx.format(m.text)}</div>
         <div class="c-meta"><time>${timeOf(m.createdAt)}</time>${mine
@@ -295,7 +315,8 @@ function conversation(box, ctx, user, cid) {
       <div class="c-msgs" role="log" aria-live="polite" aria-label="Poruke"></div>
       <form class="c-send" data-cform="send" autocomplete="off">
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka" required></textarea>
-        <button type="submit" class="btn btn-primary">Pošalji</button>
+        <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
+          <svg class="c-send-i" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 20.5v-6.7l9-1.8-9-1.8V3.5L21.5 12z" fill="currentColor"/></svg></button>
       </form>
       <p class="g-note">Poruke se brišu posle ${CHAT_DAYS} dana.</p>`;
     const ta = body.querySelector("textarea");
@@ -303,7 +324,7 @@ function conversation(box, ctx, user, cid) {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); body.querySelector("form").requestSubmit(); }
     });
     ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; });
-    ta.focus();
+    if (!matchMedia("(pointer: coarse)").matches) ta.focus(); // na telefonu tastatura ne iskače sama
   }
 
   function sync() {
@@ -363,9 +384,15 @@ function conversation(box, ctx, user, cid) {
       return;
     }
     const t = e.target.closest("button[data-act]");
-    if (!t) return;
+    if (!t) {
+      // dodir na poruku otkriva „Prijavi“ / „Obriši“ (na telefonu su sakriveni da čet bude čist)
+      const m = e.target.closest(".c-msg");
+      if (m && !e.target.closest("a")) { selId = selId === m.dataset.id ? "" : m.dataset.id; renderMsgs(); }
+      return;
+    }
     const act = t.dataset.act;
-    if (act === "add") { addOpen = !addOpen; renderHead(); const i = head.querySelector("input"); if (i) i.focus(); }
+    if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
+    else if (act === "add") { addOpen = !addOpen; renderHead(); const i = head.querySelector("input"); if (i) i.focus(); }
     else if (act === "leave") { confirmLeave = true; renderHead(); }
     else if (act === "leave-no") { confirmLeave = false; renderHead(); }
     else if (act === "leave-yes") run(async () => { await ctx.backend.leaveChat(cid); location.hash = "#/cet"; });
