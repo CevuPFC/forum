@@ -149,6 +149,19 @@ function mountBoard(wrap, ctx, game) {
   return { submit };
 }
 
+// Pobednici prošle nedelje: prvo mesto u nedeljnoj tabeli svake igre. Učitava se jednom po sesiji.
+let winnersCache = null;
+export function loadWinners(backend) {
+  if (!backend || !backend.loadWeekly) return Promise.resolve([]);
+  if (!winnersCache) {
+    winnersCache = Promise.all(BOARD_GAMES.map(async (g) => {
+      const top = (await backend.loadWeekly(g, 1))[0];
+      return top ? { game: g, name: top.name, score: top.score } : null;
+    })).then((a) => a.filter(Boolean), () => { winnersCache = null; return []; });
+  }
+  return winnersCache;
+}
+
 function hub(root, ctx) {
   const st = load();
   const info = {
@@ -160,7 +173,7 @@ function hub(root, ctx) {
   };
   root.innerHTML = `<div class="g-wrap">
     <h1 class="g-title">Igre</h1>
-    <p class="g-sub">Mala pauza od foruma. Igre protiv računara rade na tvom uređaju, a rezultati se čuvaju samo kod tebe.</p>
+    <p class="g-sub">Mala pauza od foruma. Igre protiv računara rade na tvom uređaju, a najbolji rezultati u Zmijicama, Block Blastu i Tetrisu idu u zajedničku tabelu.</p>
     <div class="g-hub">${GAME_LIST.map((g) => `
       <a class="g-card" href="#/igre/${g.id}">
         <span class="g-card-emoji" aria-hidden="true">${g.emoji}</span>
@@ -168,8 +181,15 @@ function hub(root, ctx) {
         <span class="g-card-desc">${g.desc}</span>
         ${info[g.id] ? `<em>${info[g.id]}</em>` : ""}
       </a>`).join("")}</div>
+    <section class="g-win" hidden></section>
     <section class="g-online" aria-labelledby="g-online-h"></section></div>`;
   if (ctx && ctx.backend) hubOnline(root.querySelector(".g-online"), ctx);
+  const win = root.querySelector(".g-win");
+  loadWinners(ctx && ctx.backend).then((w) => {
+    if (!w.length || !win.isConnected) return;
+    win.hidden = false;
+    win.innerHTML = `<h2>🏆 Pobednici prošle nedelje</h2><ul>${w.map((x) => `<li><span>${gameLabel(x.game)}</span> <a href="#/u/${encodeURIComponent(x.name)}">${escHtml(x.name)}</a> <b>${x.score}</b></li>`).join("")}</ul>`;
+  });
 }
 
 /* ------------------------- online partije: pozivi ------------------------- */

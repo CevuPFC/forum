@@ -1,6 +1,7 @@
 // Četovi: privatne poruke i grupe. Poruke se brišu posle 7 dana.
 // Ovaj modul crta spisak četova (#/cet) i jedan čet (#/cet/<id>). Podatke daje db.js preko ctx.backend.
 
+import { reactionsHtml } from "./reactions.js";
 const SEEN_KEY = "glas.chat.seen.v1";
 const HIDDEN_KEY = "glas.chat.hidden.v1";
 export const CHAT_DAYS = 7;
@@ -211,6 +212,7 @@ function conversation(box, ctx, user, cid) {
   let addOpen = false;
   let menuOpen = false;
   let selId = "";
+  let reactOpen = ""; // poruka čiji je izbor reakcija otvoren
   let replyTo = null; // { id, name, text } poruka na koju trenutno odgovaraš
   let headSig = "";
 
@@ -294,7 +296,8 @@ function conversation(box, ctx, user, cid) {
         ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
         ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
         <div class="c-bubble">${ctx.format(m.text)}</div>
-        <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
+        ${reactionsHtml(m.reactions, user.uid, m.id, reactOpen === m.id, "data-act", false)}
+        <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="react-open" data-id="${esc(m.id)}">☺</button><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
           ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
           : pendingReport === m.id
             ? `<button type="button" class="c-link danger" data-act="report-yes" data-id="${esc(m.id)}">Potvrdi prijavu</button><button type="button" class="c-link" data-act="report-no">Ne</button>`
@@ -436,6 +439,14 @@ function conversation(box, ctx, user, cid) {
     });
     else if (act === "hide") { hideChat(user.uid, cid); if (ctx.refresh) ctx.refresh(); location.hash = "#/cet"; }
     else if (act === "del") run(() => ctx.backend.deleteMessage(cid, t.dataset.id));
+    else if (act === "react-open") { reactOpen = reactOpen === t.dataset.id ? "" : t.dataset.id; renderMsgs(); }
+    else if (act === "react") {
+      const m = msgs.find((x) => x.id === t.dataset.id);
+      const v = t.dataset.value;
+      reactOpen = "";
+      renderMsgs();
+      if (m) run(() => ctx.backend.reactMessage(cid, m.id, m.reactions && m.reactions[user.uid] === v ? "" : v));
+    }
     else if (act === "reply") { const m = msgs.find((x) => x.id === t.dataset.id); if (m) setReply(m); }
     else if (act === "reply-x") setReply(null);
     else if (act === "report") { pendingReport = t.dataset.id; renderMsgs(); }

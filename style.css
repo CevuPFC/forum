@@ -882,3 +882,42 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .g-tt-next + .btn { margin-left: 0; }
 .g-tt-pad { grid-template-columns: repeat(5, 56px); grid-template-areas: none; }
 .g-tt-pad button { grid-area: auto !important; width: 56px; }
+
+/* reakcije */
+.reacts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0; }
+.react { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; font: inherit; font-size: 0.9rem; color: var(--ink-2); cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; }
+.react i { font-style: normal; font-size: 0.8rem; font-weight: 700; }
+.react.on { border-color: var(--primary); color: var(--ink); background: color-mix(in srgb, var(--primary) 18%, var(--surface-2)); }
+.react.add { color: var(--ink-3); }
+.react-pick { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
+.react-pick .react { height: 32px; padding: 0 7px; font-size: 1.15rem; border: 0; background: transparent; }
+.react-pick .react.on { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.c-msg .reacts { margin-top: 3px; }
+.c-msg.mine .reacts { justify-content: flex-end; }
+
+/* poziv prijatelja */
+.qr { width: min(240px, 70vw); margin: 10px auto; border-radius: 10px; overflow: hidden; }
+.qr svg { display: block; width: 100%; height: auto; }
+.invite-link { width: 100%; margin-bottom: 10px; }
+
+/* pobednici prošle nedelje */
+.g-win { margin-top: 22px; max-width: 520px; }
+.g-win h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.g-win ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.g-win li { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.g-win li span { color: var(--ink-3); min-width: 6.5em; }
+.g-win li a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-pill { margin-left: 6px; }
+
+/* ankete */
+.np-poll { margin-top: 6px; }
+.poll { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.poll-opt {
+  position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; overflow: hidden;
+  font: inherit; text-align: left; color: var(--ink); cursor: pointer; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; z-index: 0;
+}
+.poll-opt::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--pct, 0%); background: color-mix(in srgb, var(--primary) 26%, transparent); z-index: -1; transition: width 0.3s ease; }
+.poll-opt.on { border-color: var(--primary); }
+.poll-t { min-width: 0; overflow-wrap: anywhere; }
+.poll-n { margin: 2px 0 0; color: var(--ink-3); font-size: 0.85rem; }
