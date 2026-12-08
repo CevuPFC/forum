@@ -200,6 +200,8 @@ const stats = {}; // ime malim slovima -> {posts, comments} za nivo na profilu
 const statsPending = new Set();
 const ach = {}; // ime malim slovima -> {streak, best, lastDay, scores} (serija i dostignuća na profilu), null ako ne može da se učita
 const achPending = new Set();
+const lvls = {}; // ime malim slovima -> XP (ili null ako ga još nema), za bedž nivoa pored imena
+const lvlPending = new Set();
 
 /* ---------- Nivoi i bedževi (računaju se iz broja objava, komentara i glasova) ---------- */
 const LEVELS = [
@@ -465,7 +467,7 @@ function syncPostsSub() {
   }
   if (readingAllowed() && !unsubPosts) {
     unsubPosts = backend.subscribePosts(
-      (posts) => { state.posts = posts; state.postsLoaded = true; state.postsError = null; renderData(); },
+      (posts) => { state.posts = posts; state.postsLoaded = true; state.postsError = null; renderData(); syncXp(); },
       (err) => { state.postsError = err; state.postsLoaded = true; renderData(); }
     );
   } else if (!readingAllowed() && unsubPosts) {
@@ -481,11 +483,29 @@ function touchStreak() {
   if (!state.user || state.user.emailVerified === false) return;
   const key = state.user.username.toLowerCase();
   backend.touchStreak().then((r) => {
+    syncXp();
     if (!r || !r.changed) return;
     delete ach[key];
     if (STREAK_BADGES.some(([n]) => n === r.streak)) toast(`🔥 ${r.streak} dana zaredom na Glasu!`);
     if (state.route.name === "user") renderData();
   }, () => {});
+}
+
+// Izračunaj svoj XP (isto kao na profilu) i upiši ga, da drugi vide bedž nivoa pored imena. Najviše jednom po prijavi.
+let xpSyncedFor = "";
+async function syncXp() {
+  if (!state.user || state.user.emailVerified === false || !state.postsLoaded || xpSyncedFor === state.user.uid) return;
+  xpSyncedFor = state.user.uid;
+  const me = state.user.username;
+  const key = me.toLowerCase();
+  try {
+    const st = await backend.userStats(key);
+    const karma = state.posts.filter((p) => p.authorName.toLowerCase() === key).reduce((a, p) => a + (p.score || 0), 0);
+    const xp = Math.max(0, st.posts * 10 + st.comments * 3 + Math.max(0, karma) * 2);
+    if (lvls[key] !== xp) { await backend.setXp(xp); lvls[key] = xp; renderData(); }
+  } catch (_) {
+    xpSyncedFor = ""; // zapis serije još ne postoji ili nema mreže; pokušaće se ponovo
+  }
 }
 
 function syncUserSubs() {
@@ -692,6 +712,14 @@ function ensurePhotos() {
       );
     }
   }
+  const lv = [...names].filter((n) => !(n in lvls) && !lvlPending.has(n)).slice(0, 90);
+  if (lv.length) {
+    lv.forEach((n) => lvlPending.add(n));
+    backend.loadLevels(lv).then(
+      (map) => { lv.forEach((n) => { lvls[n] = map[n]; lvlPending.delete(n); }); renderData(); },
+      () => { lv.forEach((n) => lvlPending.delete(n)); }
+    );
+  }
   const todo = [...names].filter((n) => !(n in photos) && !photoPending.has(n)).slice(0, 80);
   if (!todo.length) return;
   todo.forEach((n) => photoPending.add(n));
@@ -722,8 +750,16 @@ const newPostHref = () => `#/novo${state.route.name === "feed" && state.route.co
 
 const isStaff = (name) => state.staff.has(String(name || "").toLowerCase());
 const shieldIcon = svg('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>', 14);
+// Bedž nivoa pored imena (XP upisuje vlasnik pri prijavi, pa se pojavi tek posle njegove prve prijave)
+function lvlMark(name) {
+  const xp = lvls[String(name).toLowerCase()];
+  if (typeof xp !== "number") return "";
+  const lv = levelOf(xp);
+  return `<span class="lvl-mark" title="Nivo ${lv.n} · ${lv.name}" aria-label="Nivo ${lv.n}">${lv.emoji}</span>`;
+}
+
 const staffMark = (name) =>
-  isStaff(name) ? `<span class="staff-mark" title="Moderator" aria-label="Moderator">${shieldIcon}</span>` : "";
+  (isStaff(name) ? `<span class="staff-mark" title="Moderator" aria-label="Moderator">${shieldIcon}</span>` : "") + lvlMark(name);
 
 const unreadCount = () => state.notifs.filter((n) => !n.read).length;
 
@@ -1005,6 +1041,13 @@ function chatView() {
       if (!todo.length) return;
       backend.loadPhotos(todo).then((map) => { todo.forEach((n) => { photos[n] = map[n] || ""; }); done(); }, () => {});
     },
+    mark: lvlMark,
+    loadLevels: (names, done) => {
+      const todo = [...new Set(names.map((n) => String(n || "").toLowerCase()))].filter((n) => n && !(n in lvls) && !lvlPending.has(n)).slice(0, 90);
+      if (!todo.length) return;
+      todo.forEach((n) => lvlPending.add(n));
+      backend.loadLevels(todo).then((map) => { todo.forEach((n) => { lvls[n] = map[n]; lvlPending.delete(n); }); done(); }, () => todo.forEach((n) => lvlPending.delete(n)));
+    },
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
   }, id);
   el.dataset.mounted = "1";
@@ -1201,7 +1244,7 @@ function userView() {
     <section class="profile-head">
     ${avatar(name, "xxl")}
     <div>
-      <h1>${esc(name)}</h1>
+      <h1>${esc(name)}${lvlMark(name)}</h1>
       ${isStaff(name) ? `<span class="mod-pill" title="Moderator Glasa">${shieldIcon}Moderator</span>` : ""}
       ${winnerPills(name)}${streakPill(name)}
       <p class="feed-desc">${pluralPosts(list.length)} među poslednjih 300 na Glasu.</p>

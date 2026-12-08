@@ -612,22 +612,27 @@ service cloud.firestore {
       let d = request.resource.data;
       return signedIn() && emailOk()
         && get(/databases/$(database)/documents/usernames/$(name)).data.uid == request.auth.uid
-        && d.keys().hasOnly(['name', 'streak', 'best', 'lastDay', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'streak', 'best', 'lastDay', 'xp', 'updatedAt'])
         && d.name is string && d.name.lower() == name
         && d.streak is int && d.streak >= 1 && d.streak <= 3650
         && d.best is int && d.best >= d.streak && d.best <= 3650
         && d.lastDay is string && d.lastDay.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (!('xp' in d) || (d.xp is int && d.xp >= 0 && d.xp <= 100000))
         && d.updatedAt == request.time;
     }
 
     match /achievements/{name} {
       allow read: if true;
       allow create: if achOk(name) && request.resource.data.streak == 1 && request.resource.data.best == 1;
+      // novi dan: serija raste najviše za 1; isti dan: menja se samo xp
       allow update: if achOk(name)
-        && request.resource.data.lastDay > resource.data.lastDay
-        && request.resource.data.streak <= resource.data.streak + 1
         && request.resource.data.best >= resource.data.best
-        && request.resource.data.best <= resource.data.best + 1;
+        && ((request.resource.data.lastDay > resource.data.lastDay
+              && request.resource.data.streak <= resource.data.streak + 1
+              && request.resource.data.best <= resource.data.best + 1)
+            || (request.resource.data.lastDay == resource.data.lastDay
+              && request.resource.data.streak == resource.data.streak
+              && request.resource.data.best == resource.data.best));
       allow delete: if isAdmin();
     }
 

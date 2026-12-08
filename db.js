@@ -30,6 +30,7 @@
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris)
 //  loadWeekly(igra, nedeljaUnazad=0), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
+//  loadLevels(imena) -> {ime: xp|null}, setXp(xp)   (XP za bedž nivoa pored imena; upisuje ga vlasnik)
 //  touchStreak() -> {streak, best, lastDay, changed}, loadAchievements(ime) -> {streak, best, lastDay, scores}   (serija dana i dostignuća)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
@@ -1475,8 +1476,28 @@ async function createFirebaseBackend(config, pushCfg) {
       const ref = doc(db, "achievements", me.username.toLowerCase());
       const snap = await getDoc(ref);
       const next = nextStreak(snap.exists() ? snap.data() : null);
-      if (next.changed) await setDoc(ref, { name: me.username, streak: next.streak, best: next.best, lastDay: next.lastDay, updatedAt: serverTimestamp() });
+      if (next.changed) await setDoc(ref, { name: me.username, streak: next.streak, best: next.best, lastDay: next.lastDay, updatedAt: serverTimestamp() }, { merge: true });
       return next;
+    },
+
+    // XP (iz broja objava, komentara i glasova) računa aplikacija vlasnika; drugi ga čitaju da pored imena prikažu bedž nivoa.
+    async setXp(xp) {
+      const me = need();
+      await updateDoc(doc(db, "achievements", me.username.toLowerCase()), { xp: Math.max(0, Math.min(100000, Math.floor(xp))), updatedAt: serverTimestamp() });
+    },
+
+    async loadLevels(names) {
+      const out = {};
+      names.forEach((n) => { out[n] = null; });
+      const chunks = [];
+      for (let i = 0; i < names.length; i += 30) chunks.push(names.slice(i, i + 30)); // "in" prima najviše 30
+      await Promise.all(chunks.map(async (c) => {
+        try {
+          const s = await getDocs(query(collection(db, "achievements"), where(documentId(), "in", c)));
+          s.docs.forEach((d) => { if (typeof d.data().xp === "number") out[d.id] = d.data().xp; });
+        } catch (_) { /* bez bedža */ }
+      }));
+      return out;
     },
 
     async loadAchievements(name) {
@@ -1850,8 +1871,21 @@ function createDemoBackend() {
       data.ach = data.ach || {};
       const key = m.username.toLowerCase();
       const next = nextStreak(data.ach[key] || null);
-      if (next.changed) { data.ach[key] = { streak: next.streak, best: next.best, lastDay: next.lastDay }; save(); }
+      if (next.changed) { data.ach[key] = { ...(data.ach[key] || {}), streak: next.streak, best: next.best, lastDay: next.lastDay }; save(); }
       return next;
+    },
+    async setXp(xp) {
+      const m = need();
+      data.ach = data.ach || {};
+      const key = m.username.toLowerCase();
+      if (!data.ach[key]) throw fail("Nema zapisa.");
+      data.ach[key].xp = Math.max(0, Math.min(100000, Math.floor(xp)));
+      save();
+    },
+    async loadLevels(names) {
+      const out = {};
+      names.forEach((n) => { const d = (data.ach || {})[n]; out[n] = d && typeof d.xp === "number" ? d.xp : null; });
+      return out;
     },
     async loadAchievements(name) {
       const key = String(name).toLowerCase();

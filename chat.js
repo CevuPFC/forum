@@ -216,6 +216,7 @@ function conversation(box, ctx, user, cid) {
   let reactOpen = ""; // poruka čiji je izbor reakcija otvoren
   let replyTo = null; // { id, name, text } poruka na koju trenutno odgovaraš
   let headSig = "";
+  let lvlAsked = false;
 
   box.innerHTML = `
     <div class="c-top"><a class="g-back" href="#/cet" aria-label="Nazad na četove">←<span class="c-back-t"> Četovi</span></a>
@@ -260,6 +261,7 @@ function conversation(box, ctx, user, cid) {
     if (!chat) { head.innerHTML = ""; return; }
     const title = chatTitle(chat, user.uid);
     const isGroup = chat.type === "group";
+    if (isGroup && !lvlAsked && ctx.loadLevels) { lvlAsked = true; ctx.loadLevels(chat.memberNames, renderMsgs); }
     head.innerHTML = `
       <div class="c-head-main">
         <h1 class="g-title">${isGroup ? "👥 " : ""}${esc(title)}</h1>
@@ -297,7 +299,7 @@ function conversation(box, ctx, user, cid) {
       const showName = chat.type === "group" && !mine && lastAuthor !== m.authorId;
       lastAuthor = m.authorId;
       out += `<div class="c-msg ${mine ? "mine" : "theirs"}${selId === m.id || pendingReport === m.id ? " sel" : ""}" data-id="${esc(m.id)}">
-        ${showName ? `<span class="c-author">${esc(m.authorName)}</span>` : ""}
+        ${showName ? `<span class="c-author">${esc(m.authorName)}${ctx.mark ? ctx.mark(m.authorName) : ""}</span>` : ""}
         ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
         ${m.img ? `<button type="button" class="c-img-btn" data-act="img-open" aria-label="Otvori sliku"><img class="c-img" src="${esc(m.img)}" alt="Slika" loading="lazy"></button>` : ""}
         ${m.text ? `<div class="c-bubble">${ctx.format(m.text)}</div>` : ""}
