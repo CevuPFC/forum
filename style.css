@@ -826,3 +826,6 @@ label.btn { cursor: pointer; }
 .c-replybar[hidden] { display: none; }
 .c-replybar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-replybar button { background: none; border: 0; color: var(--ink-2); font-size: 1rem; padding: 4px 8px; }
+
+/* nedeljna tabela: izbor perioda */
+.g-top-tabs { display: flex; gap: 6px; margin: 0 0 8px; }

@@ -79,6 +79,10 @@ function mountBoard(wrap, ctx, game) {
   sec.className = "g-top";
   sec.setAttribute("aria-label", "Najbolji rezultati");
   sec.innerHTML = `<h2>Najbolji rezultati</h2>
+    <div class="g-top-tabs" role="group" aria-label="Period">
+      <button type="button" class="btn btn-small" data-tab="week" aria-pressed="true">Ova nedelja</button>
+      <button type="button" class="btn btn-small ghost" data-tab="all" aria-pressed="false">Svih vremena</button>
+    </div>
     <ol class="g-top-list"><li class="g-note">Učitavam…</li></ol>
     <p class="g-note g-top-note"></p>`;
   wrap.appendChild(sec);
@@ -87,6 +91,7 @@ function mountBoard(wrap, ctx, game) {
   const user = ctx && ctx.user ? ctx.user() : null;
   const backend = ctx && ctx.backend;
   let rows = [];
+  let tab = "week"; // "week" = tekuća nedelja, "all" = svih vremena
   let alive = true;
   onCleanup(() => { alive = false; });
 
@@ -98,32 +103,48 @@ function mountBoard(wrap, ctx, game) {
           <b>${r.score}</b>
           ${user && user.isAdmin ? `<button type="button" class="btn btn-small ghost" data-rm="${escHtml(r.id)}" aria-label="Ukloni rezultat korisnika ${escHtml(r.name)}">Ukloni</button>` : ""}
         </li>`).join("")
-      : `<li class="g-note">Još nema rezultata. Budi prvi!</li>`;
-    note.textContent = backend ? (user ? "" : "Prijavi se da upišeš svoj rezultat u tabelu.") : "";
+        : `<li class="g-note">${tab === "week" ? "Još niko nije igrao ove nedelje. Budi prvi!" : "Još nema rezultata. Budi prvi!"}</li>`;
+    note.textContent = backend ? (user ? (tab === "week" ? "Nova tabela počinje svakog ponedeljka." : "") : "Prijavi se da upišeš svoj rezultat u tabelu.") : "";
   }
 
   async function refresh() {
     if (!backend) { rows = []; draw(); return; }
-    try { rows = await backend.loadScores(game); } catch { rows = []; }
+    try { rows = await (tab === "week" ? backend.loadWeekly(game) : backend.loadScores(game)); } catch { rows = []; }
     if (alive) draw();
   }
 
-  async function submit(score) {
+  // seed = rekord od ranije sa ovog uređaja: ide samo u tabelu svih vremena, ne u tekuću nedelju.
+  async function submit(score, seed) {
     if (!backend || !user) return;
-    try { if (await backend.submitScore(game, score)) refresh(); } catch { /* tabela nije obavezna */ }
+    try {
+      const all = await backend.submitScore(game, score);
+      const week = seed ? false : await backend.submitWeekly(game, score);
+      if (all || week) refresh();
+    } catch { /* tabela nije obavezna */ }
   }
 
   sec.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tab]");
+    if (t) {
+      tab = t.dataset.tab;
+      sec.querySelectorAll("[data-tab]").forEach((x) => {
+        const on = x === t;
+        x.setAttribute("aria-pressed", on);
+        x.classList.toggle("ghost", !on);
+      });
+      refresh();
+      return;
+    }
     const b = e.target.closest("[data-rm]");
     if (!b || !backend) return;
     b.disabled = true;
-    backend.removeScore(game, b.dataset.rm).then(refresh).catch((err) => ctx.toast && ctx.toast(err.message || "Nije uspelo."));
+    (tab === "week" ? backend.removeWeekly : backend.removeScore).call(backend, game, b.dataset.rm).then(refresh).catch((err) => ctx.toast && ctx.toast(err.message || "Nije uspelo."));
   });
 
   refresh();
   // Rekord koji već postoji na ovom uređaju upiši u tabelu (ako je bolji od onog u tabeli).
   const local = load()[LOCAL_BEST[game]] || 0;
-  if (user && local > 0) submit(local);
+  if (user && local > 0) submit(local, true);
   return { submit };
 }
 

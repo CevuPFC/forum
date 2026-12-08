@@ -26,6 +26,7 @@
 //  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
 //  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
 //  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast)
+//  loadWeekly(igra), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
@@ -251,6 +252,14 @@ export const FRIENDS_MAX = 100;
 export const BLOCKS_MAX = 200;
 export const SCORE_GAMES = ["zmijice", "blast"];
 const scoreMax = (g) => (g === "zmijice" ? 400 : 100000);
+// Ključ nedelje (ISO), npr. "zmijice_2026-W50"; nedelja počinje ponedeljkom. Odlučuje uređaj, pa pravila ne mogu da ga provere.
+export function weekKey(game, d = new Date()) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const y = t.getUTCFullYear();
+  const w = Math.ceil(((t - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7);
+  return `${game}_${y}-W${String(w).padStart(2, "0")}`;
+}
 const BLOCKED_MSG = "Ne može: korisnik te je možda blokirao, ili najnovija pravila nisu objavljena u Firebase konzoli.";
 
 function validatePostEdit({ title, body, url }) {
@@ -817,6 +826,43 @@ async function createFirebaseBackend(config, pushCfg) {
       need();
       try {
         await deleteDoc(doc(db, "scores", game, "players", String(id)));
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Nedeljna tabela: weekly/{igra}_{godina}-W{nedelja}/players/{ime malim slovima}. Stare nedelje ostaju u bazi (sitno, ne smetaju).
+    async loadWeekly(game) {
+      if (!SCORE_GAMES.includes(game)) return [];
+      try {
+        const s = await getDocs(query(collection(db, "weekly", weekKey(game), "players"), orderBy("score", "desc"), limit(10)));
+        return s.docs.map((d) => ({ id: d.id, name: d.data().name || d.id, score: d.data().score }));
+      } catch (e) {
+        console.error(e);
+        return [];
+      }
+    },
+
+    async submitWeekly(game, score) {
+      const me = need();
+      const value = Math.floor(Number(score));
+      if (!SCORE_GAMES.includes(game) || !(value >= 1)) return false;
+      const ref = doc(db, "weekly", weekKey(game), "players", me.username.toLowerCase());
+      try {
+        const cur = await getDoc(ref);
+        if (cur.exists() && cur.data().score >= value) return false;
+        await setDoc(ref, { name: me.username, score: Math.min(value, scoreMax(game)), updatedAt: serverTimestamp() });
+        return true;
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+    },
+
+    async removeWeekly(game, id) {
+      need();
+      try {
+        await deleteDoc(doc(db, "weekly", weekKey(game), "players", String(id)));
       } catch (e) {
         throw friendlyError(e);
       }
@@ -1648,6 +1694,31 @@ function createDemoBackend() {
     async removeScore(game, id) {
       need();
       if (data.scores && data.scores[game]) { delete data.scores[game][String(id)]; save(); }
+    },
+
+    // Nedeljna tabela (demo): data.weekly = { "igra_godina-Wnn": { ime: { id, name, score } } }
+    async loadWeekly(game) {
+      if (!SCORE_GAMES.includes(game)) return [];
+      return clone(Object.values((data.weekly || {})[weekKey(game)] || {}).sort((a, b) => b.score - a.score).slice(0, 10));
+    },
+
+    async submitWeekly(game, score) {
+      const m = need();
+      const value = Math.floor(Number(score));
+      if (!SCORE_GAMES.includes(game) || !(value >= 1)) return false;
+      data.weekly = data.weekly || {};
+      const g = (data.weekly[weekKey(game)] = data.weekly[weekKey(game)] || {});
+      const id = m.username.toLowerCase();
+      if (g[id] && g[id].score >= value) return false;
+      g[id] = { id, name: m.username, score: Math.min(value, scoreMax(game)), updatedAt: Date.now() };
+      save();
+      return true;
+    },
+
+    async removeWeekly(game, id) {
+      need();
+      const g = (data.weekly || {})[weekKey(game)];
+      if (g) { delete g[String(id)]; save(); }
     },
 
     async userStats(name) {
