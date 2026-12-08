@@ -970,3 +970,12 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
 /* paneli bez providnosti: ništa se ne meša sa pozadinom */
 :root[data-dm-lite="on"] { --dm-glass: 1; --surface: var(--dm-solid); --surface-2: color-mix(in srgb, var(--dm-solid), white 8%); }
 :root[data-dm-lite="on"] .feed .post:hover, :root[data-dm-lite="on"] .g-card:hover { transform: none; }
+
+/* Ikonice igara: uvek kolor emoji u istoj kutiji, bez zaglavljenog "hover" nagiba na dodir */
+.g-card-emoji { display: block; height: 2.6rem; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+@media (hover: none) {
+  .g-card:hover { transform: none; box-shadow: none; border-color: var(--line); }
+  .g-card:hover .g-card-emoji { transform: none; }
+}
+/* ikonica u kartici se ne okreće ni ne uvećava: kartica ima overflow:hidden pa bi je isekla */
+.g-card:hover .g-card-emoji { transform: none; }

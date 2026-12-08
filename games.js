@@ -3,7 +3,7 @@
 import { Position, toSan, chooseMove, gameStatus, colorOf, sqName } from "./chess-engine.js";
 
 export const GAME_LIST = [
-  { id: "sah", name: "Šah", emoji: "♞", desc: "Igraj protiv računara. Tri nivoa težine." },
+  { id: "sah", name: "Šah", emoji: "♟️", desc: "Igraj protiv računara. Tri nivoa težine." },
   { id: "zmijice", name: "Zmijice", emoji: "🐍", desc: "Jedi jabuke i ne udari u sebe." },
   { id: "blast", name: "Block Blast", emoji: "🧱", desc: "Slaži blokove i briši pune redove." },
   { id: "iksoks", name: "Iks-oks", emoji: "⭕", desc: "Protiv računara ili udvoje." },
