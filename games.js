@@ -619,7 +619,7 @@ function mountSnake(box, board) {
   const overlay = box.querySelector(".g-overlay");
   const out = (k) => box.querySelector(`[data-r="${k}"]`);
 
-  let snake, dir, queue, food, score, state, timer;
+  let snake, dir, queue, food, score, state, timer, lastStep = 0;
   let colors;
 
   function readColors() {
@@ -692,6 +692,7 @@ function mountSnake(box, board) {
 
   function step() {
     if (state !== "run") return;
+    lastStep = performance.now();
     const d = queue.shift() || dir;
     dir = d;
     const head = { x: snake[0].x + d.x, y: snake[0].y + d.y };
@@ -716,6 +717,8 @@ function mountSnake(box, board) {
     const last = queue.length ? queue[queue.length - 1] : dir;
     if ((x === -last.x && y === -last.y) || (x === last.x && y === last.y)) return;
     if (queue.length < 2) queue.push({ x, y });
+    // skret ne čeka kraj tika: ako je prošlo bar 40% tika, odmah napravi korak
+    if (state === "run" && queue.length === 1 && performance.now() - lastStep > speed() * 0.4) { clearTimeout(timer); step(); return; }
     if (state === "ready" || state === "pause") start();
   }
 
@@ -788,10 +791,16 @@ function mountSnake(box, board) {
   wrap.addEventListener("pointerup", endSwipe);
   wrap.addEventListener("pointercancel", endSwipe);
 
+  const dirBtn = (t) => { const [x, y] = t.dataset.dir.split(",").map(Number); turn(x, y); };
+  // strelice reaguju na dodir, ne na podizanje prsta (click kasni)
+  box.addEventListener("pointerdown", (e) => {
+    const t = e.target.closest("button[data-dir]");
+    if (t) { e.preventDefault(); dirBtn(t); }
+  });
   box.addEventListener("click", (e) => {
     const t = e.target.closest("button");
     if (!t) return;
-    if (t.dataset.dir) { const [x, y] = t.dataset.dir.split(",").map(Number); turn(x, y); return; }
+    if (t.dataset.dir) { if (e.detail === 0) dirBtn(t); return; } // detail 0 = tastatura
     if (t.dataset.act === "go") start();
     else if (t.dataset.act === "pause") { if (state === "run") pause(); else if (state === "pause") start(); }
   });
