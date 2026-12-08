@@ -1,11 +1,12 @@
-// Mini igre za Glas: šah (protiv računara), zmijice, Block Blast i iks-oks.
-// Igre protiv računara rade u pregledaču. Rekordi se čuvaju na ovom uređaju (localStorage), a za zmijice i Block Blast najbolji rezultati idu i u zajedničku tabelu.
+// Mini igre za Glas: šah (protiv računara), zmijice, Block Blast, tetris i iks-oks.
+// Igre protiv računara rade u pregledaču. Rekordi se čuvaju na ovom uređaju (localStorage), a za zmijice, Block Blast i tetris najbolji rezultati idu i u zajedničku tabelu.
 import { Position, toSan, chooseMove, gameStatus, colorOf, sqName } from "./chess-engine.js";
 
 export const GAME_LIST = [
   { id: "sah", name: "Šah", emoji: "♟️", desc: "Igraj protiv računara. Tri nivoa težine." },
   { id: "zmijice", name: "Zmijice", emoji: "🐍", desc: "Jedi jabuke i ne udari u sebe." },
   { id: "blast", name: "Block Blast", emoji: "🧱", desc: "Slaži blokove i briši pune redove." },
+  { id: "tetris", name: "Tetris", emoji: "🧩", desc: "Slaži padajuće figure i briši redove." },
   { id: "iksoks", name: "Iks-oks", emoji: "⭕", desc: "Protiv računara ili udvoje." },
 ];
 
@@ -65,13 +66,13 @@ export function mountGames(root, game, ctx = {}) {
     onCleanup(() => document.documentElement.classList.remove("in-game"));
   }
   const board = BOARD_GAMES.includes(game) ? mountBoard(root.querySelector(".g-wrap"), ctx, game) : null;
-  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, iksoks: mountTtt })[game](box, board);
+  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, tetris: mountTetris, iksoks: mountTtt })[game](box, board);
 }
 
 /* --------------------------- tabela rezultata --------------------------- */
 
-const BOARD_GAMES = ["zmijice", "blast"];
-const LOCAL_BEST = { zmijice: "snake", blast: "blast" };
+const BOARD_GAMES = ["zmijice", "blast", "tetris"];
+const LOCAL_BEST = { zmijice: "snake", blast: "blast", tetris: "tetris" };
 
 // Prikazuje deset najboljih rezultata za igru. Vraća { submit(rezultat) } za slanje novog rekorda.
 function mountBoard(wrap, ctx, game) {
@@ -154,6 +155,7 @@ function hub(root, ctx) {
     sah: st.chess ? `Pobede: ${st.chess.w || 0}` : "",
     zmijice: st.snake ? `Rekord: ${st.snake}` : "",
     blast: st.blast ? `Rekord: ${st.blast}` : "",
+    tetris: st.tetris ? `Rekord: ${st.tetris}` : "",
     iksoks: st.ttt ? `Pobede: ${st.ttt.w || 0}` : "",
   };
   root.innerHTML = `<div class="g-wrap">
@@ -705,8 +707,8 @@ function mountSnake(box, board) {
       best = score;
       update((o) => { o.snake = best; });
       out("best").textContent = String(best);
-      if (board) board.submit(best);
     }
+    if (board) board.submit(score);
     draw();
     showOverlay();
   }
@@ -822,6 +824,231 @@ function mountSnake(box, board) {
     const t = e.target.closest("button");
     if (!t) return;
     if (t.dataset.dir) { if (e.detail === 0) dirBtn(t); return; } // detail 0 = tastatura
+    if (t.dataset.act === "go") start();
+    else if (t.dataset.act === "pause") { if (state === "run") pause(); else if (state === "pause") start(); }
+  });
+  reset();
+}
+
+/* --------------------------------- Tetris -------------------------------- */
+
+const TETRIS = { I: [[1, 1, 1, 1]], O: [[1, 1], [1, 1]], T: [[0, 1, 0], [1, 1, 1]], S: [[0, 1, 1], [1, 1, 0]], Z: [[1, 1, 0], [0, 1, 1]], J: [[1, 0, 0], [1, 1, 1]], L: [[0, 0, 1], [1, 1, 1]] };
+const TETRIS_NAMES = Object.keys(TETRIS);
+const TETRIS_COLORS = ["", "#2fb4ff", "#ffb020", "#c06cff", "#2ef2a0", "#ff5c5c", "#6d4aff", "#ff8a3d"]; // po redu I O T S Z J L
+const tetrisRotate = (m) => m[0].map((_, i) => m.map((r) => r[i]).reverse()); // za 90° udesno
+
+function mountTetris(box, board) {
+  const W = 10, H = 20, CELL = 24;
+  let best = load().tetris || 0;
+  box.innerHTML = `
+    <div class="g-stats g-tt-stats">
+      <div>Rezultat <b data-r="score">0</b></div>
+      <div>Rekord <b data-r="best">${best}</b></div>
+      <div>Nivo <b data-r="level">1</b></div>
+      <canvas class="g-tt-next" width="64" height="64" aria-label="Sledeća figura"></canvas>
+      <button type="button" class="btn ghost" data-act="pause">Pauza</button>
+    </div>
+    <div class="g-canvas-wrap g-tt">
+      <canvas width="${W * CELL}" height="${H * CELL}" aria-label="Tabla za tetris"></canvas>
+      <div class="g-overlay"></div>
+    </div>
+    <div class="g-dpad g-tt-pad" aria-label="Kontrole">
+      <button type="button" data-k="left" aria-label="Levo">◀</button>
+      <button type="button" data-k="rot" aria-label="Okreni">⟳</button>
+      <button type="button" data-k="right" aria-label="Desno">▶</button>
+      <button type="button" data-k="down" aria-label="Dole">▼</button>
+      <button type="button" data-k="drop" aria-label="Spusti odmah">⤓</button>
+    </div>
+    <p class="g-hint">Strelice levo i desno, gore ili W okreće, dole ubrzava, razmak spušta odmah, P je pauza. Na telefonu koristi dugmad ispod table.</p>`;
+  const cv = box.querySelector(".g-tt canvas");
+  const ctx = cv.getContext("2d");
+  const nx = box.querySelector(".g-tt-next");
+  const nctx = nx.getContext("2d");
+  const overlay = box.querySelector(".g-overlay");
+  const out = (k) => box.querySelector(`[data-r="${k}"]`);
+
+  let grid, cur, bag, next, score, lines, level, state, timer, ink;
+
+  const fits = (m, x, y) => m.every((row, i) => row.every((v, j) => {
+    if (!v) return true;
+    const gx = x + j, gy = y + i;
+    return gx >= 0 && gx < W && gy < H && (gy < 0 || !grid[gy][gx]);
+  }));
+  const draw7 = () => { // "torba" od 7 figura: svaka dolazi jednom pre ponavljanja
+    if (!bag.length) bag = TETRIS_NAMES.map((_, i) => i).sort(() => Math.random() - 0.5);
+    return bag.pop();
+  };
+  const spawn = () => {
+    const i = next;
+    next = draw7();
+    const m = TETRIS[TETRIS_NAMES[i]];
+    cur = { m, c: i + 1, x: Math.floor((W - m[0].length) / 2), y: 0 };
+    return fits(cur.m, cur.x, cur.y);
+  };
+  const speed = () => Math.max(70, 800 - (level - 1) * 65);
+
+  function reset() {
+    clearTimeout(timer);
+    grid = Array.from({ length: H }, () => Array(W).fill(0));
+    bag = []; score = 0; lines = 0; level = 1; state = "ready";
+    next = draw7();
+    spawn();
+    ink = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() || "#fff";
+    out("score").textContent = "0"; out("level").textContent = "1";
+    draw();
+    showOverlay();
+  }
+
+  function showOverlay() {
+    if (state === "run") { overlay.hidden = true; return; }
+    overlay.hidden = false;
+    const txt = { ready: ["Spreman?", "Kreni"], pause: ["Pauza", "Nastavi"], over: [`Kraj igre. Rezultat: ${score}`, "Igraj ponovo"] }[state];
+    overlay.innerHTML = `<p>${txt[0]}</p><button type="button" class="btn" data-act="go">${txt[1]}</button>`;
+    box.querySelector('[data-act="pause"]').textContent = "Pauza";
+  }
+
+  function start() {
+    if (state === "over") reset();
+    if (state === "run") return;
+    state = "run";
+    showOverlay();
+    timer = setTimeout(tick, speed());
+  }
+  function pause() {
+    if (state !== "run") return;
+    state = "pause";
+    clearTimeout(timer);
+    showOverlay();
+  }
+
+  function move(dx, dy) {
+    if (state !== "run" || !fits(cur.m, cur.x + dx, cur.y + dy)) return false;
+    cur.x += dx; cur.y += dy;
+    draw();
+    return true;
+  }
+  function rotate() {
+    if (state !== "run") return;
+    const m = tetrisRotate(cur.m);
+    for (const k of [0, -1, 1, -2, 2]) { // jednostavno guranje od zida
+      if (fits(m, cur.x + k, cur.y)) { cur.m = m; cur.x += k; draw(); return; }
+    }
+  }
+  function soft() { if (move(0, 1)) { score += 1; out("score").textContent = String(score); } }
+  function hard() {
+    if (state !== "run") return;
+    let d = 0;
+    while (fits(cur.m, cur.x, cur.y + 1)) { cur.y++; d++; }
+    score += 2 * d;
+    lock();
+  }
+
+  function lock() {
+    clearTimeout(timer);
+    cur.m.forEach((row, i) => row.forEach((v, j) => { if (v && cur.y + i >= 0) grid[cur.y + i][cur.x + j] = cur.c; }));
+    const keep = grid.filter((row) => row.some((v) => !v));
+    const n = H - keep.length;
+    if (n) {
+      grid = [...Array.from({ length: n }, () => Array(W).fill(0)), ...keep];
+      score += [0, 100, 300, 500, 800][n] * level;
+      lines += n;
+      level = 1 + Math.floor(lines / 10);
+      out("level").textContent = String(level);
+    }
+    out("score").textContent = String(score);
+    if (!spawn()) { end(); return; }
+    draw();
+    timer = setTimeout(tick, speed());
+  }
+  function tick() {
+    if (state !== "run") return;
+    if (!move(0, 1)) { lock(); return; }
+    timer = setTimeout(tick, speed());
+  }
+
+  function end() {
+    state = "over";
+    if (score > best) {
+      best = score;
+      update((o) => { o.tetris = best; });
+      out("best").textContent = String(best);
+    }
+    if (board && score > 0) board.submit(score);
+    draw();
+    showOverlay();
+  }
+
+  function cell(c, x, y, size, g) {
+    g.fillStyle = TETRIS_COLORS[c];
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x * size + 1, y * size + 1, size - 2, size - 2, 4); else g.rect(x * size + 1, y * size + 1, size - 2, size - 2);
+    g.fill();
+  }
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.globalAlpha = 0.07;
+    ctx.fillStyle = ink;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) ctx.fillRect(x * CELL + 1, y * CELL + 1, CELL - 2, CELL - 2);
+    ctx.globalAlpha = 1;
+    grid.forEach((row, y) => row.forEach((c, x) => { if (c) cell(c, x, y, CELL, ctx); }));
+    if (state === "run" || state === "pause") {
+      let gy = cur.y;
+      while (fits(cur.m, cur.x, gy + 1)) gy++;
+      ctx.globalAlpha = 0.28;
+      cur.m.forEach((row, i) => row.forEach((v, j) => { if (v) cell(cur.c, cur.x + j, gy + i, CELL, ctx); }));
+      ctx.globalAlpha = 1;
+      cur.m.forEach((row, i) => row.forEach((v, j) => { if (v) cell(cur.c, cur.x + j, cur.y + i, CELL, ctx); }));
+    }
+    nctx.clearRect(0, 0, 64, 64);
+    const nm = TETRIS[TETRIS_NAMES[next]];
+    const ox = (4 - nm[0].length) / 2, oy = (4 - nm.length) / 2;
+    nm.forEach((row, i) => row.forEach((v, j) => { if (v) cell(next + 1, ox + j, oy + i, 16, nctx); }));
+  }
+
+  const keys = { ArrowLeft: "left", a: "left", A: "left", ArrowRight: "right", d: "right", D: "right", ArrowUp: "rot", w: "rot", W: "rot", ArrowDown: "down", s: "down", S: "down" };
+  const act = (k) => {
+    if (state === "ready" || state === "pause") { if (k) start(); return; }
+    if (k === "left") move(-1, 0); else if (k === "right") move(1, 0);
+    else if (k === "down") soft(); else if (k === "rot") rotate(); else if (k === "drop") hard();
+  };
+  const onKey = (e) => {
+    if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = keys[e.key];
+    if (k) { e.preventDefault(); act(k); return; }
+    if ((e.key === " " || e.key === "p" || e.key === "P") && !(e.target.closest && e.target.closest("button"))) {
+      e.preventDefault();
+      if (state === "run") { if (e.key === " ") hard(); else pause(); } else start();
+    }
+  };
+  window.addEventListener("keydown", onKey);
+  const onVis = () => { if (document.hidden) pause(); };
+  document.addEventListener("visibilitychange", onVis);
+
+  // dugmad reaguju na dodir; levo, desno i dole se ponavljaju dok držiš
+  let hold = null;
+  const stopHold = () => { if (hold) { clearTimeout(hold.t); clearInterval(hold.i); hold = null; } };
+  onCleanup(() => {
+    window.removeEventListener("keydown", onKey);
+    document.removeEventListener("visibilitychange", onVis);
+    clearTimeout(timer);
+    stopHold();
+  });
+  box.addEventListener("pointerdown", (e) => {
+    const t = e.target.closest("button[data-k]");
+    if (!t) return;
+    e.preventDefault();
+    const k = t.dataset.k;
+    act(k);
+    stopHold();
+    if (k === "left" || k === "right" || k === "down") {
+      hold = { t: setTimeout(() => { hold.i = setInterval(() => act(k), k === "down" ? 45 : 60); }, 170) };
+    }
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) box.addEventListener(ev, stopHold);
+  box.addEventListener("click", (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.k) { if (e.detail === 0) act(t.dataset.k); return; } // detail 0 = tastatura
     if (t.dataset.act === "go") start();
     else if (t.dataset.act === "pause") { if (state === "run") pause(); else if (state === "pause") start(); }
   });
@@ -947,8 +1174,8 @@ function mountBlast(box, board) {
       best = score;
       update((o) => { o.blast = best; });
       out("best").textContent = String(best);
-      if (board) board.submit(best);
     }
+    if (board) board.submit(score);
     overlay.hidden = false;
     overlay.innerHTML = `<p>Nema više mesta.<br>Rezultat: ${score}</p><button type="button" class="btn" data-act="new">Igraj ponovo</button>`;
   }

@@ -870,3 +870,15 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 }
 @keyframes sk-shimmer { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .skeleton span::after, #main.page-in, #main.page-back { animation: none !important; } }
+
+/* tetris */
+.g-canvas-wrap.g-tt { width: auto; height: min(56vh, 480px); height: clamp(260px, calc(100dvh - 340px), 480px); aspect-ratio: 1 / 2; }
+.g-tt-stats { gap: 8px; flex-wrap: nowrap; font-size: 0.85rem; }
+.g-tt-stats b { font-size: 1.05rem; margin-left: 2px; }
+.g-tt-stats .btn { padding: 6px 12px; }
+/* na telefonu naslov igre je već u gornjoj traci, pa ne trošimo mesto na njega */
+@media (max-width: 760px) { .in-game .g-back, .in-game .g-title { display: none; } }
+.g-tt-next { width: 44px; height: 44px; margin-left: auto; opacity: 0.95; }
+.g-tt-next + .btn { margin-left: 0; }
+.g-tt-pad { grid-template-columns: repeat(5, 56px); grid-template-areas: none; }
+.g-tt-pad button { grid-area: auto !important; width: 56px; }

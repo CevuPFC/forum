@@ -25,7 +25,7 @@
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
 //  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
 //  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
-//  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast)
+//  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris)
 //  loadWeekly(igra), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
@@ -250,8 +250,8 @@ const dmId = (a, b) => (a < b ? `dm_${a}_${b}` : `dm_${b}_${a}`);
 
 export const FRIENDS_MAX = 100;
 export const BLOCKS_MAX = 200;
-export const SCORE_GAMES = ["zmijice", "blast"];
-const scoreMax = (g) => (g === "zmijice" ? 400 : 100000);
+export const SCORE_GAMES = ["zmijice", "blast", "tetris"];
+const scoreMax = (g) => (g === "zmijice" ? 400 : g === "tetris" ? 999999 : 100000);
 // Ključ nedelje (ISO), npr. "zmijice_2026-W50"; nedelja počinje ponedeljkom. Odlučuje uređaj, pa pravila ne mogu da ga provere.
 export function weekKey(game, d = new Date()) {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
