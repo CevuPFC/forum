@@ -46,6 +46,7 @@
       css: "linear-gradient(rgb(255 255 255 / .05) 1px, transparent 1px) 0 0 / 40px 40px, linear-gradient(90deg, rgb(255 255 255 / .05) 1px, transparent 1px) 0 0 / 40px 40px, radial-gradient(800px 500px at 50% 0%, rgb(37 172 232 / .3), transparent 60%), linear-gradient(#0a0d12, #06080b)",
     },
     midnight: { name: "Ponoć", css: "linear-gradient(180deg, #101218, #0c0e12)" },
+    xmas: { name: "Božić", css: "", season: true }, // slika christmaswp.jpg, vidi bgCss()
     custom: { name: "Tvoja slika", css: "" },
   };
 
@@ -61,6 +62,7 @@
     bg: "darkmatter",
     bgUrl: "",
     bgData: "",
+    bgChosen: false,        // false = u božićnoj sezoni važi božićna pozadina; true = korisnik je sam izabrao pozadinu
     blur: 4,
     dim: 45,
     sat: 110,
@@ -133,7 +135,13 @@
      Primena podešavanja
      ================================================================ */
 
+  const XMAS_WP = () => 'url("' + new URL("christmaswp.jpg", document.baseURI).href + '")';
+  const xmasOn = () => !!window.GLAS_XMAS;
+  // Božićna pozadina je podrazumevana dok je božićna tema uključena, a korisnik nije sam izabrao pozadinu.
+  const xmasWp = () => xmasOn() && !s.bgChosen;
+  const bgKey = () => (xmasWp() || (s.bg === "xmas" && xmasOn()) ? "xmas" : s.bg === "xmas" ? "darkmatter" : s.bg);
   function bgCss(key) {
+    if (key === "xmas") return XMAS_WP();
     if (key === "custom") return s.bgData ? cssUrl(s.bgData) : s.bgUrl ? cssUrl(s.bgUrl) : BGS.darkmatter.css;
     return (BGS[key] || BGS.darkmatter).css;
   }
@@ -146,10 +154,13 @@
     st.setProperty("--dm-accent-alt", accent2());
     st.setProperty("--dm-tint", rgbOr(s.tint, DEFAULTS.tint));
     st.setProperty("--notify", "rgb(" + rgbOr(s.notify, DEFAULTS.notify) + ")");
-    st.setProperty("--dm-bg-image", bgCss(s.bg));
-    st.setProperty("--dm-bg-blur", num(s.blur, 0, 30, 4) + "px");
-    st.setProperty("--dm-bg-dim", String(num(s.dim, 0, 90, 45) / 100));
-    st.setProperty("--dm-bg-sat", String(num(s.sat, 0, 200, 110) / 100));
+    st.setProperty("--dm-bg-image", bgCss(bgKey()));
+    // na božićnoj slici: bez zamućenja i s blagim zatamnjenjem, osim ako je korisnik sam pomerio klizače
+    const wp = bgKey() === "xmas";
+    const eff = (k, d, lo, hi, xmasVal) => (wp && s[k] === DEFAULTS[k] ? xmasVal : num(s[k], lo, hi, d));
+    st.setProperty("--dm-bg-blur", eff("blur", 4, 0, 30, 0) + "px");
+    st.setProperty("--dm-bg-dim", String(eff("dim", 45, 0, 90, 18) / 100));
+    st.setProperty("--dm-bg-sat", String(eff("sat", 110, 0, 200, 110) / 100));
     st.setProperty("--dm-glass", String(num(s.glass, 20, 100, 72) / 100));
     st.setProperty("--dm-glass-blur", num(s.glassBlur, 0, 40, 18) + "px");
     st.setProperty("--radius", num(s.radius, 0, 30, 12) + "px");
@@ -626,7 +637,7 @@
       opts.map(([v, label]) => '<button type="button" data-k="' + key + '" data-v="' + v + '" aria-pressed="' + (s[key] === v) + '">' + label + "</button>").join("") +
       "</div>";
   }
-  const swOn = (k) => (k === "lite" ? liteOn() : !!s[k]);
+  const swOn = (k) => (k === "lite" ? liteOn() : k === "xmas" ? xmasOn() : !!s[k]);
   function sw(key, label) {
     return '<div class="dm-row"><span>' + label + '</span><label class="dm-switch"><input type="checkbox" data-k="' + key + '"' + (swOn(key) ? " checked" : "") +
       ' aria-label="' + esc(label) + '"><span></span></label></div>';
@@ -643,10 +654,15 @@
     let i = 0;
     const sec = (title, body) => '<section class="dm-sec" style="--i:' + i++ + '"><h3>' + title + "</h3>" + body + "</section>";
     const custom = !ACCENTS.some((a) => a.rgb === s.accent);
-    const bgPreview = (k) => (k === "custom" ? (s.bgData || s.bgUrl ? bgCss("custom") : "linear-gradient(135deg,#1b2230,#0c0e12)") : BGS[k].css);
+    const bgPreview = (k) => (k === "xmas" ? XMAS_WP() : k === "custom" ? (s.bgData || s.bgUrl ? bgCss("custom") : "linear-gradient(135deg,#1b2230,#0c0e12)") : BGS[k].css);
     const p = {};
     i = 0;
     p.tema =
+      (window.GLAS_XMAS_SEASON
+        ? sec("Sezonska tema",
+            sw("xmas", "Božićna tema: lampice, kape i pozadina") +
+            '<p class="dm-hint">Uključena je sama od 1. decembra do 1. februara. Isključi je ako više voliš svoj izgled.</p>')
+        : "") +
       sec("Gotove teme",
         '<div class="dm-presets" role="group" aria-label="Gotove teme">' +
         Object.keys(PRESETS).map((k) => {
@@ -673,7 +689,7 @@
     p.pozadina =
       sec("Slika",
         '<div class="dm-bgs" role="group" aria-label="Pozadina">' +
-          Object.keys(BGS).map((k) => '<button class="dm-bg" type="button" data-bg="' + k + '" style="--bgv:' + esc(bgPreview(k)) + '" aria-pressed="' + (s.bg === k) + '"><span>' + BGS[k].name + "</span></button>").join("") +
+          Object.keys(BGS).filter((k) => !BGS[k].season || window.GLAS_XMAS_SEASON).map((k) => '<button class="dm-bg" type="button" data-bg="' + k + '" style="--bgv:' + esc(bgPreview(k)) + '" aria-pressed="' + (bgKey() === k) + '"><span>' + BGS[k].name + "</span></button>").join("") +
         "</div>" +
         '<div class="dm-url"><input type="url" data-dm="url" placeholder="Link do slike ili GIF-a" value="' + esc(s.bgUrl) + '" aria-label="Link do slike"><button class="btn" type="button" data-dm="url-apply">Postavi</button></div>' +
         '<div class="dm-url"><label class="btn wide" style="cursor:pointer">Otpremi sliku sa uređaja<input type="file" accept="image/*" data-dm="file" hidden></label></div>' +
@@ -750,7 +766,7 @@
     drawer.querySelectorAll("[data-accent]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.accent === s.accent)));
     const cu = drawer.querySelector(".dm-color.custom");
     if (cu) cu.setAttribute("aria-pressed", String(!ACCENTS.some((a) => a.rgb === s.accent)));
-    drawer.querySelectorAll("[data-bg]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.bg === s.bg)));
+    drawer.querySelectorAll("[data-bg]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.bg === bgKey())));
     drawer.querySelectorAll("[data-preset]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.preset === s.preset)));
     drawer.querySelectorAll(".dm-choice button").forEach((b) => b.setAttribute("aria-pressed", String(s[b.dataset.k] === b.dataset.v)));
     drawer.querySelectorAll("[data-color]").forEach((inp) => {
@@ -829,6 +845,7 @@
       if (!o || typeof o !== "object") return false;
       const next = Object.assign({}, DEFAULTS);
       Object.keys(DEFAULTS).forEach((k) => { if (k !== "bgData" && typeof o[k] === typeof DEFAULTS[k]) next[k] = o[k]; });
+      next.bgChosen = true;
       s = next;
       return true;
     } catch (_) {
@@ -845,6 +862,7 @@
     const h = Math.floor(Math.random() * 360);
     Object.assign(s, {
       preset: "",
+      bgChosen: true,
       accent: hsl(h, 0.85, 0.6),
       accent2: hsl((h + 40 + Math.random() * 80) % 360, 0.8, 0.45),
       tint: hsl(h, 0.25, 0.08 + Math.random() * 0.05),
@@ -890,6 +908,7 @@
       if (t.dataset.preset) {
         s.preset = t.dataset.preset;
         Object.assign(s, PRESETS[t.dataset.preset].set);
+        s.bgChosen = true;
         commit(); fx.restart();
         return;
       }
@@ -901,7 +920,7 @@
           drawer.querySelector('[data-dm="url"]').focus();
           return;
         }
-        s.bg = t.dataset.bg; commit();
+        s.bg = t.dataset.bg; s.bgChosen = true; commit();
         return;
       }
       if (t.dataset.k && t.closest(".dm-choice")) {
@@ -916,7 +935,7 @@
         case "url-apply": {
           const v = drawer.querySelector('[data-dm="url"]').value.trim();
           if (!/^https?:\/\/\S+$/i.test(v)) { msg("bg-msg", "Link mora da počinje sa http:// ili https://", true); return; }
-          s.bgUrl = v; s.bgData = ""; s.bg = "custom";
+          s.bgUrl = v; s.bgData = ""; s.bg = "custom"; s.bgChosen = true;
           commit();
           msg("bg-msg", "Pozadina je postavljena. Ako se ne pojavi, sajt sa slikom ne dozvoljava deljenje.");
           break;
@@ -957,13 +976,18 @@
     drawer.addEventListener("change", async (e) => {
       const t = e.target;
       if (t.type === "range" || t.dataset.color) { save(); refresh(); if (t.dataset.k === "fxAmount" || t.dataset.color) fx.restart(); return; }
+      if (t.type === "checkbox" && t.dataset.k === "xmas") {
+        if (window.GLAS_XMAS_SET) window.GLAS_XMAS_SET(t.checked);
+        commit(); fx.restart();
+        return;
+      }
       if (t.type === "checkbox" && t.dataset.k) { s[t.dataset.k] = t.checked; commit(); return; }
       if (t.dataset.dm === "file" && t.files && t.files[0]) {
         msg("bg-msg", "Obrađujem sliku…");
         try {
-          const prev = { bg: s.bg, bgData: s.bgData };
+          const prev = { bg: s.bg, bgData: s.bgData, bgChosen: s.bgChosen };
           s.bgData = await shrinkImage(t.files[0]);
-          s.bg = "custom";
+          s.bg = "custom"; s.bgChosen = true;
           if (!commit()) {
             Object.assign(s, prev); commit();
             msg("bg-msg", "Slika je prevelika za pregledač. Probaj manju ili postavi link.", true);

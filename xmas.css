@@ -3,7 +3,8 @@
   --dm-accent: 226 58 70 !important;
   --dm-accent-alt: 38 160 96 !important;
   --dm-tint: 16 26 22 !important;
-  --dm-bg-dim: 0.05 !important; --dm-bg-blur: 0px !important; --dm-bg-sat: 1.25 !important;
+  --dm-bg-dim: 0.05; --dm-bg-blur: 0px; --dm-bg-sat: 1.25;
+  /* rezerva: customize.js postavlja christmaswp.jpg (ili korisnikov izbor) kao inline vrednost */
   --dm-bg-image:
     radial-gradient(1.5px 1.5px at 12% 18%, #fff 60%, transparent), radial-gradient(1.5px 1.5px at 38% 8%, #fff 60%, transparent),
     radial-gradient(2px 2px at 64% 22%, #ffe9a8 60%, transparent), radial-gradient(1.5px 1.5px at 84% 12%, #fff 60%, transparent),
@@ -11,7 +12,7 @@
     radial-gradient(900px 520px at 85% -10%, rgb(255 205 90 / .3), transparent 60%),
     radial-gradient(800px 560px at 5% 105%, rgb(214 40 60 / .65), transparent 62%),
     radial-gradient(900px 600px at 95% 100%, rgb(24 150 90 / .65), transparent 60%),
-    linear-gradient(175deg, #0b2a21, #07140f) !important;
+    linear-gradient(175deg, #0b2a21, #07140f);
 }
 :root[data-xmas][data-theme="light"] { --dm-tint: 238 246 240 !important; }
 
