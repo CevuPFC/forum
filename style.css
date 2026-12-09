@@ -973,3 +973,24 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .crop-frame:active { cursor: grabbing; }
 .crop-frame img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; transform-origin: 0 0; pointer-events: none; }
 #crop-zoom { width: 100%; }
+
+/* Sličice */
+.stk { width: 96px; height: 96px; object-fit: contain; vertical-align: middle; }
+.stk.gone { width: auto; height: auto; font-size: 0.8rem; color: var(--ink-2); }
+.c-sticker { padding: 2px 4px; }
+.c-sticker .stk { width: 140px; height: 140px; display: block; }
+.c-msg.mine .c-sticker { align-self: flex-end; }
+.stk-sheet { position: fixed; inset: 0; z-index: 9500; display: flex; align-items: flex-end; justify-content: center; }
+.stk-back { position: absolute; inset: 0; background: rgb(0 0 0 / 0.5); }
+.stk-box { position: relative; width: min(560px, 100%); max-height: min(70dvh, 560px); display: flex; flex-direction: column; gap: 10px; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--line); border-radius: 18px 18px 0 0; box-shadow: 0 -10px 40px rgb(0 0 0 / 0.4); }
+@media (min-width: 761px) { .stk-sheet { align-items: center; } .stk-box { border-radius: 18px; } }
+.stk-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stk-head .btn { margin-left: auto; }
+.stk-x { border: 0; background: transparent; color: var(--ink-2); font-size: 1.1rem; padding: 6px 8px; cursor: pointer; }
+.stk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; overflow-y: auto; min-height: 120px; align-content: start; }
+.stk-item { position: relative; }
+.stk-item > button:first-child { width: 100%; aspect-ratio: 1; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); cursor: pointer; }
+.stk-item img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.stk-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgb(0 0 0 / 0.65); color: #fff; font-size: 0.7rem; cursor: pointer; }
+.stk-empty { grid-column: 1 / -1; color: var(--ink-2); text-align: center; padding: 24px 8px; }
+.stk-note { margin: 0; font-size: 0.8rem; color: var(--ink-2); min-height: 1em; }

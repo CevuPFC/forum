@@ -3,6 +3,7 @@
 
 import { reactionsHtml } from "./reactions.js";
 import { shrinkImage } from "./img.js";
+import { pickSticker, stkHtml, stkLabel, STK_ONLY } from "./stickers.js";
 const SEEN_KEY = "glas.chat.seen.v1";
 const HIDDEN_KEY = "glas.chat.hidden.v1";
 export const CHAT_DAYS = 7;
@@ -128,7 +129,7 @@ function list(box, ctx, user) {
       ? chats.map((c) => {
         const unread = c.lastBy && c.lastBy !== user.username && c.lastAt > (seen[c.id] || 0);
         const title = chatTitle(c, user.uid);
-        const preview = c.lastBy ? `${c.type === "group" || c.lastBy === user.username ? esc(c.lastBy) + ": " : ""}${esc(c.lastText)}` : "Još nema poruka";
+        const preview = c.lastBy ? `${c.type === "group" || c.lastBy === user.username ? esc(c.lastBy) + ": " : ""}${esc(stkLabel(c.lastText))}` : "Još nema poruka";
         return `<li><a class="c-row${unread ? " unread" : ""}" href="#/cet/${esc(c.id)}">
           <span class="c-ava" aria-hidden="true">${c.type === "group" ? "👥" : ctx.photo(title) ? `<img src="${esc(ctx.photo(title))}" alt="">` : esc(title.slice(0, 1).toUpperCase())}</span>
           <span class="c-row-main"><strong>${esc(title)}</strong><span class="c-prev">${preview}</span></span>
@@ -313,7 +314,7 @@ function conversation(box, ctx, user, cid) {
         ${showName ? `<span class="c-author">${esc(m.authorName)}${ctx.mark ? ctx.mark(m.authorName) : ""}</span>` : ""}
         ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
         ${m.img ? `<button type="button" class="c-img-btn" data-act="img-open" aria-label="Otvori sliku"><img class="c-img" src="${esc(m.img)}" alt="Slika" loading="lazy"></button>` : ""}
-        ${m.text ? `<div class="c-bubble">${ctx.format(m.text)}</div>` : ""}
+        ${m.text ? (STK_ONLY.test(m.text) ? `<div class="c-sticker">${stkHtml(m.text.match(STK_ONLY)[1])}</div>` : `<div class="c-bubble">${ctx.format(m.text)}</div>`) : ""}
         ${reactionsHtml(m.reactions, user.uid, m.id, reactOpen === m.id, "data-act", false)}
         <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="react-open" data-id="${esc(m.id)}">☺</button><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
           ? `<button type="button" class="c-link" data-act="del" data-id="${esc(m.id)}">Obriši</button>`
@@ -335,7 +336,7 @@ function conversation(box, ctx, user, cid) {
   }
 
   function setReply(m) {
-    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: String(m.text || (m.img ? "📷 Slika" : "")).replace(/\s+/g, " ").slice(0, 100) } : null;
+    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: stkLabel(String(m.text || (m.img ? "📷 Slika" : ""))).replace(/\s+/g, " ").slice(0, 100) } : null;
     selId = "";
     const bar = body.querySelector(".c-replybar");
     if (!bar) return;
@@ -376,6 +377,7 @@ function conversation(box, ctx, user, cid) {
       <form class="c-send" data-cform="send" autocomplete="off">
         <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17.5l4.6-4.6a1.5 1.5 0 0 1 2.1 0l2.3 2.3 2.2-2.2a1.5 1.5 0 0 1 2.1 0L21 16"/></svg></button>
         <button type="button" class="c-attach c-cam" data-act="pick-cam" aria-label="Slikaj"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a1 1 0 0 0 .8-.4l.9-1.2a1 1 0 0 1 .8-.4h3.6a1 1 0 0 1 .8.4l.9 1.2a1 1 0 0 0 .8.4h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></button>
+        <button type="button" class="c-attach" data-act="pick-stk" aria-label="Sličice"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12.5V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h5.5z"/><path d="M20 12.5c-4 0-7.5 3.5-7.5 7.5"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="14.5" cy="10" r="1" fill="currentColor"/></svg></button>
         <input type="file" name="file" accept="image/*" hidden>
         <input type="file" name="shot" accept="image/*" capture="environment" hidden>
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka"></textarea>
@@ -471,6 +473,16 @@ function conversation(box, ctx, user, cid) {
     if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
     else if (act === "mute") run(() => ctx.setMuted(cid, !muted()));
     else if (act === "pick-cam") { const i = body.querySelector("input[name=shot]"); if (i) i.click(); }
+    else if (act === "pick-stk") {
+      pickSticker(user, ctx.toast).then((sid) => {
+        if (!sid) return;
+        run(async () => {
+          const r = replyTo && { name: replyTo.name, text: replyTo.text };
+          setReply(null);
+          try { await ctx.backend.sendMessage(cid, `[st:${sid}]`, r, ""); } catch (err) { if (r) setReply({ ...r, id: "" }); throw err; }
+        });
+      });
+    }
     else if (act === "pick-img") { const i = body.querySelector("input[type=file]"); if (i) i.click(); }
     else if (act === "img-x") { pendingImg = ""; renderImgBar(); }
     else if (act === "img-open") {

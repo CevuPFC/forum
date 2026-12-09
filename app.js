@@ -1,5 +1,6 @@
 import * as siteConfig from "./firebase-config.js";
 const { firebaseConfig, settings } = siteConfig;
+import { initStickers, pickSticker, stkInline, stkLabel } from "./stickers.js";
 import { COMMUNITIES, isNsfw, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
@@ -99,7 +100,7 @@ const pluralPosts = (n) =>
   `${n} ${n % 10 === 1 && n % 100 !== 11 ? "objava" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "objave" : "objava"}`;
 
 function formatBody(text) {
-  return esc(text).replace(/(https?:\/\/[^\s<]+)|(^|[\s(])@([A-Za-z0-9_.]{3,20})/g, (m, link, pre, at) => {
+  return stkInline(esc(text)).replace(/(https?:\/\/[^\s<]+)|(^|[\s(])@([A-Za-z0-9_.]{3,20})/g, (m, link, pre, at) => {
     if (at) {
       const name = at.replace(/\.+$/, "");
       return `${pre}<a class="mention" href="#/u/${enc(name)}">@${name}</a>${at.slice(name.length)}`;
@@ -1162,7 +1163,7 @@ function postRow(p) {
     ${postHead(p)}
     <h2 class="post-title"><a href="#/p/${esc(p.id)}">${esc(p.title)}</a></h2>
     ${postMedia(p)}
-    ${p.body ? `<p class="post-snippet">${esc(snippet(p.body))}</p>` : ""}
+    ${p.body ? `<p class="post-snippet">${esc(stkLabel(snippet(p.body)))}</p>` : ""}
     ${pollHtml(p)}
     ${postFoot(p, false)}
   </article>`;
@@ -1298,7 +1299,7 @@ function postView() {
         <h2>Dodaj komentar</h2>
         <textarea id="new-comment" name="body" rows="4" maxlength="${LIMITS.comment}" placeholder="Šta ti je na umu?" aria-label="Komentar">${esc(state.draftComment)}</textarea>
         <div class="form-error" role="alert"></div>
-        <button class="btn btn-primary" type="submit">Komentariši</button>
+        <div class="row"><button class="btn btn-primary" type="submit">Komentariši</button><button class="btn" type="button" data-action="pick-sticker" data-target="new-comment">🏷 Sličica</button></div>
       </form>`
     : `<div class="panel composer"><h2>Dodaj komentar</h2><p style="color:var(--ink-2);margin:6px 0 12px">Prijavi se da uđeš u razgovor.</p><button class="btn btn-primary" type="button" data-action="auth" data-value="login">Prijavi se</button></div>`;
 
@@ -1354,7 +1355,7 @@ function buildCommentTree() {
         ? `<form class="reply-form" data-form="reply" data-parent="${esc(c.id)}">
             <textarea id="reply-input" name="body" rows="3" maxlength="${LIMITS.comment}" placeholder="Tvoj odgovor" aria-label="Tvoj odgovor">${esc(state.reply.text)}</textarea>
             <div class="form-error" role="alert"></div>
-            <div class="row"><button class="btn btn-primary" type="submit">Odgovori</button><button class="btn" type="button" data-action="reply-cancel">Otkaži</button></div>
+            <div class="row"><button class="btn btn-primary" type="submit">Odgovori</button><button class="btn" type="button" data-action="pick-sticker" data-target="reply-input">🏷 Sličica</button><button class="btn" type="button" data-action="reply-cancel">Otkaži</button></div>
           </form>`
         : "";
       const hidden = !c.deleted && isBlocked(c.authorName);
@@ -1593,6 +1594,7 @@ function newPostView() {
     <label class="field"><span>Tekst (nije obavezan)</span>
       <textarea id="np-body" name="body" rows="8" maxlength="${LIMITS.body}" data-draft="body" placeholder="Ovde možeš detaljnije">${esc(d.body)}</textarea>
     </label>
+    <div class="field"><button class="btn btn-small" type="button" data-action="pick-sticker" data-target="np-body">🏷 Dodaj sličicu u tekst</button></div>
     <div class="field">
       <span>Anketa (nije obavezno)</span>
       ${[0, 1, 2, 3].map((i) => `<input class="np-poll" name="poll${i}" type="text" maxlength="40" data-draft="poll${i}" value="${esc(d["poll" + i] || "")}" placeholder="Opcija ${i + 1}${i < 2 ? "" : " (nije obavezna)"}" aria-label="Opcija ankete ${i + 1}">`).join("")}
@@ -2109,6 +2111,20 @@ async function runAction(el) {
       try { localStorage.setItem("glas.nsfw18", "1"); } catch (_) { /* bez memorije */ }
       renderData();
       return;
+    case "pick-sticker": {
+      if (!state.user) return;
+      const sid = await pickSticker(state.user, toast);
+      const ta = document.getElementById(el.dataset.target);
+      if (!sid || !ta) return;
+      const tag = `[st:${sid}]`;
+      const s = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+      const e2 = ta.selectionEnd == null ? s : ta.selectionEnd;
+      ta.value = ta.value.slice(0, s) + tag + ta.value.slice(e2);
+      ta.selectionStart = ta.selectionEnd = s + tag.length;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      ta.focus();
+      return;
+    }
     case "edit-forum": {
       const c = COMMUNITIES.find((x) => x.id === id);
       if (c && canEditForum(c)) forumDialog(c);
@@ -2499,6 +2515,7 @@ async function init() {
   render();
 
   backend = await createBackend(firebaseConfig, siteConfig.pushConfig);
+  initStickers(backend);
   initNative().catch((e) => console.warn("Aplikacija:", e && e.message));
   renderBanner();
 

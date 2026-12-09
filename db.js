@@ -35,6 +35,7 @@
 //  userStats(ime) -> {posts, comments}                 (za nivo i bedževe na profilu)
 //  loadQotd(dan) -> {question, list:[{id,name,text,createdAt}]}, answerQotd(dan, tekst), deleteQotd(dan, uid),
 //  setQotdQuestion(dan, pitanje)                      (Pitanje dana; pitanje postavlja administrator)
+//  loadSticker(id) -> data URL|null, listStickers(uid|"") -> [{id,data,authorId,authorName}], addSticker(dataUrl) -> id, deleteSticker(id)   (sličice, vidi stickers.js)
 //  subscribeSaved(uid, cb) -> [id objave], savePost(id, on, trenutniBroj) (sačuvane objave, najviše SAVED_MAX)
 //  subscribeMuted(uid, cb) -> [id četa], setMuted(chatId, on, trenutnaLista)   (utišani četovi: nema obaveštenja za njih)
 //  subscribeBlocks(uid, cb), blockUser(ime, trenutniBroj), unblockUser(ime)   (blokirani korisnici, najviše BLOCKS_MAX)
@@ -146,6 +147,15 @@ function validateBanner(dataUrl) {
     throw fail("Slika nije ispravna. Izaberi JPG, PNG ili WebP.");
   if (dataUrl.length > BANNER_MAX) throw fail("Slika je prevelika. Probaj drugu.");
   return dataUrl;
+}
+
+const STICKER_RE = /^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/;
+const STICKER_CHARS = 60000, STICKER_LIMIT = 30;
+const stickerId = () => Array.from({ length: 14 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join("");
+function checkSticker(data) {
+  if (typeof data !== "string" || !STICKER_RE.test(data)) throw fail("Sličica nije ispravna. Izaberi PNG ili WebP.");
+  if (data.length > STICKER_CHARS) throw fail("Sličica je prevelika. Probaj jednostavniju sliku.");
+  return data;
 }
 
 function validatePhoto(dataUrl) {
@@ -1488,6 +1498,37 @@ async function createFirebaseBackend(config, pushCfg) {
       await updateDoc(doc(db, "achievements", me.username.toLowerCase()), { xp: Math.max(0, Math.min(100000, Math.floor(xp))), updatedAt: serverTimestamp() });
     },
 
+    async loadSticker(id) {
+      const s = await getDoc(doc(db, "stickers", String(id)));
+      return s.exists() ? s.data().data : null;
+    },
+    async listStickers(uid) {
+      const q = uid
+        ? query(collection(db, "stickers"), where("authorId", "==", uid), limit(STICKER_LIMIT + 5))
+        : query(collection(db, "stickers"), orderBy("createdAt", "desc"), limit(100));
+      const s = await getDocs(q);
+      const list = s.docs.map((x) => ({ id: x.id, ...x.data() }));
+      return uid ? list.sort((a, b) => (b.createdAt && b.createdAt.seconds || 0) - (a.createdAt && a.createdAt.seconds || 0)) : list;
+    },
+    async addSticker(dataUrl) {
+      const me = needVerified();
+      const data = checkSticker(dataUrl);
+      try {
+        const mine = await getDocs(query(collection(db, "stickers"), where("authorId", "==", me.uid), limit(STICKER_LIMIT)));
+        if (mine.size >= STICKER_LIMIT) throw fail(`Možeš da imaš najviše ${STICKER_LIMIT} sličica. Obriši neku.`);
+        const id = stickerId();
+        await setDoc(doc(db, "stickers", id), { data, authorId: me.uid, authorName: me.username, createdAt: serverTimestamp() });
+        return id;
+      } catch (e) {
+        if (e && e.code === "permission-denied") throw fail("Sličica nije dodata. Proveri da li su najnovija pravila objavljena u Firebase konzoli.");
+        throw e && e.message && !e.code ? e : friendlyError(e);
+      }
+    },
+    async deleteSticker(id) {
+      need();
+      try { await deleteDoc(doc(db, "stickers", String(id))); } catch (e) { throw friendlyError(e); }
+    },
+
     async loadLevels(names) {
       const out = {};
       names.forEach((n) => { out[n] = null; });
@@ -1883,6 +1924,32 @@ function createDemoBackend() {
       const key = m.username.toLowerCase();
       if (!data.ach[key]) throw fail("Nema zapisa.");
       data.ach[key].xp = Math.max(0, Math.min(100000, Math.floor(xp)));
+      save();
+    },
+    async loadSticker(id) {
+      const s = (data.stickers || []).find((x) => x.id === id);
+      return s ? s.data : null;
+    },
+    async listStickers(uid) {
+      const list = [...(data.stickers || [])].sort((a, b) => b.createdAt - a.createdAt);
+      return (uid ? list.filter((s) => s.authorId === uid) : list.slice(0, 100)).map((s) => ({ ...s }));
+    },
+    async addSticker(dataUrl) {
+      const m = need();
+      const dt = checkSticker(dataUrl);
+      data.stickers = data.stickers || [];
+      if (data.stickers.filter((s) => s.authorId === m.uid).length >= STICKER_LIMIT) throw fail(`Možeš da imaš najviše ${STICKER_LIMIT} sličica. Obriši neku.`);
+      const id = stickerId();
+      data.stickers.push({ id, data: dt, authorId: m.uid, authorName: m.username, createdAt: Date.now() });
+      save();
+      return id;
+    },
+    async deleteSticker(id) {
+      const m = need();
+      const s = (data.stickers || []).find((x) => x.id === id);
+      if (!s) return;
+      if (s.authorId !== m.uid && !m.isAdmin) throw fail("Nemaš dozvolu za ovu radnju.");
+      data.stickers = data.stickers.filter((x) => x.id !== id);
       save();
     },
     async loadLevels(names) {
