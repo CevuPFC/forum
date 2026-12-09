@@ -994,3 +994,7 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .stk-del { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgb(0 0 0 / 0.65); color: #fff; font-size: 0.7rem; cursor: pointer; }
 .stk-empty { grid-column: 1 / -1; color: var(--ink-2); text-align: center; padding: 24px 8px; }
 .stk-note { margin: 0; font-size: 0.8rem; color: var(--ink-2); min-height: 1em; }
+
+/* komentar: ime i bedževi stoje zajedno, a vreme odmah posle (ne razvučeno preko cele širine) */
+.comment .c-head { justify-content: flex-start; margin-bottom: 0; }
+.comment .c-who { display: inline-flex; align-items: center; }

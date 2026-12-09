@@ -1340,7 +1340,7 @@ function buildCommentTree() {
     const my = state.myVotes[c.id] || 0;
     const cls = ["comment", kids.length && !folded && nest ? "" : "leaf"].filter(Boolean).join(" ");
     const parentName = c.deleted ? "[obrisano]" : c.authorName;
-    const author = c.deleted ? "[obrisano]" : `<a class="author" href="#/u/${enc(c.authorName)}">${esc(c.authorName)}</a>${staffMark(c.authorName)}`;
+    const author = c.deleted ? "[obrisano]" : `<span class="c-who"><a class="author" href="#/u/${enc(c.authorName)}">${esc(c.authorName)}</a>${staffMark(c.authorName)}</span>`;
     const av = c.deleted ? `<span class="avatar sm" style="background:var(--surface-2)" aria-hidden="true"></span>` : avatar(c.authorName, "sm");
 
     let content = "";
