@@ -774,6 +774,7 @@ function mountSnake(box, board) {
       ctx.beginPath();
       ctx.arc(food.x * CELL + CELL / 2, food.y * CELL + CELL / 2, CELL * 0.36, 0, Math.PI * 2);
       ctx.fill();
+      if (window.GLAS_XMAS) { ctx.fillStyle = "#ff4d5a"; ctx.beginPath(); ctx.arc(food.x * CELL + CELL / 2, food.y * CELL + CELL / 2, CELL * 0.36, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#ffd34d"; ctx.fillRect(food.x * CELL + CELL / 2 - 2, food.y * CELL + 1, 4, 3); } // novogodišnja kugla
     }
     snake.forEach((s, i) => {
       ctx.globalAlpha = i === 0 ? 1 : Math.max(0.55, 0.95 - i * 0.012);
@@ -793,6 +794,18 @@ function mountSnake(box, board) {
       ctx.beginPath();
       ctx.arc(h.x * CELL + CELL / 2 + ex[k], h.y * CELL + CELL / 2 + ey[k], 1.8, 0, Math.PI * 2);
       ctx.fill();
+    }
+    if (window.GLAS_XMAS) { // novogodišnja kapa na glavi
+      const hx = h.x * CELL, hy = h.y * CELL;
+      ctx.fillStyle = "#e5333f";
+      ctx.beginPath();
+      ctx.moveTo(hx + 2, hy + 6); ctx.lineTo(hx + CELL - 2, hy + 6); ctx.lineTo(hx + CELL - 3, hy - 5); ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(hx + 1, hy + 4, CELL - 2, 4, 2); else ctx.rect(hx + 1, hy + 4, CELL - 2, 4);
+      ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + CELL - 3, hy - 5, 2.6, 0, Math.PI * 2); ctx.fill();
     }
   }
 
@@ -1417,7 +1430,7 @@ function mountChess(box, online = null) {
       if (tset.has(sq)) cls.push(piece || tset.get(sq).flag === "ep" ? "cap" : "tgt");
       const label = `${sqName(sq)}${piece ? ", " + (colorOf(piece) === "w" ? "beli " : "crni ") + NAMES[piece.toLowerCase()] : ""}`;
       sqs += `<button type="button" class="${cls.join(" ")}" data-sq="${sq}" aria-label="${label}">`
-        + (piece ? `<span class="g-pc ${colorOf(piece)}">${glyph(piece)}</span>` : "")
+        + (piece ? `<span class="g-pc ${colorOf(piece)} t-${piece.toLowerCase()}">${glyph(piece)}</span>` : "")
         + (d % 8 === 0 ? `<span class="g-rank">${8 - (sq >> 3)}</span>` : "")
         + (d >= 56 ? `<span class="g-file">${"abcdefgh"[sq & 7]}</span>` : "")
         + `</button>`;

@@ -1,0 +1,44 @@
+/* Novogodišnja i božićna tema (uključuje je xmas.js; važi do 1. februara 2027). */
+:root[data-xmas] {
+  --dm-accent: 226 58 70 !important;
+  --dm-accent-alt: 38 160 96 !important;
+  --dm-tint: 16 26 22 !important;
+  --dm-bg-dim: 0.05 !important; --dm-bg-blur: 0px !important; --dm-bg-sat: 1.25 !important;
+  --dm-bg-image:
+    radial-gradient(1.5px 1.5px at 12% 18%, #fff 60%, transparent), radial-gradient(1.5px 1.5px at 38% 8%, #fff 60%, transparent),
+    radial-gradient(2px 2px at 64% 22%, #ffe9a8 60%, transparent), radial-gradient(1.5px 1.5px at 84% 12%, #fff 60%, transparent),
+    radial-gradient(1.5px 1.5px at 24% 42%, #fff 60%, transparent), radial-gradient(2px 2px at 92% 48%, #fff 60%, transparent),
+    radial-gradient(900px 520px at 85% -10%, rgb(255 205 90 / .3), transparent 60%),
+    radial-gradient(800px 560px at 5% 105%, rgb(214 40 60 / .65), transparent 62%),
+    radial-gradient(900px 600px at 95% 100%, rgb(24 150 90 / .65), transparent 60%),
+    linear-gradient(175deg, #0b2a21, #07140f) !important;
+}
+:root[data-xmas][data-theme="light"] { --dm-tint: 238 246 240 !important; }
+
+/* Šešir na logou */
+:root[data-xmas] .brand { position: relative; }
+:root[data-xmas] .brand::after, :root[data-xmas] .g-pc::before {
+  content: ""; position: absolute; pointer-events: none; z-index: 3;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 32'%3E%3Cpath d='M4 26C10 22 14 6 30 4c-4 6-2 14 6 22z' fill='%23e5333f'/%3E%3Crect x='2' y='24' width='36' height='7' rx='3.5' fill='%23fff'/%3E%3Ccircle cx='31' cy='5' r='4' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+:root[data-xmas] .brand::after { width: 26px; height: 21px; left: -5px; top: -9px; transform: rotate(-16deg); }
+
+/* Šešir na šahovskim figurama */
+:root[data-xmas] .g-pc::before { width: 52%; aspect-ratio: 40 / 32; left: 24%; top: 4%; }
+
+/* Lampice na vrhu ekrana */
+.xmas-lights { display: none; }
+:root[data-xmas] .xmas-lights {
+  display: block; position: fixed; left: 0; right: 0; top: 0; height: 12px; z-index: 9000; pointer-events: none;
+  background:
+    radial-gradient(circle at 12px 6px, #ff4d5a 3px, transparent 4.5px) 0 0 / 96px 12px,
+    radial-gradient(circle at 36px 6px, #ffd34d 3px, transparent 4.5px) 0 0 / 96px 12px,
+    radial-gradient(circle at 60px 6px, #4dd68c 3px, transparent 4.5px) 0 0 / 96px 12px,
+    radial-gradient(circle at 84px 6px, #5cb8ff 3px, transparent 4.5px) 0 0 / 96px 12px;
+  filter: drop-shadow(0 0 3px rgb(255 255 255 / .55));
+  animation: xmas-blink 2.4s ease-in-out infinite alternate;
+}
+@keyframes xmas-blink { from { opacity: 1; } to { opacity: .62; } }
+body.in-chat .xmas-lights { display: none; }
+:root[data-dm-lite="on"] .xmas-lights { animation: none; }
+@media (prefers-reduced-motion: reduce) { .xmas-lights { animation: none; } }
