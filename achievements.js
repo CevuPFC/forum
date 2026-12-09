@@ -28,6 +28,8 @@ export const GAME_BADGES = [
   ["blast", 2000, "🎆", "Blast majstor", "2000 ili više u Blast-u"],
   ["tetris", 3000, "🧩", "Tetris početnik", "3000 ili više u Tetrisu"],
   ["tetris", 15000, "🏅", "Tetris majstor", "15000 ili više u Tetrisu"],
+  ["letac", 10, "🐦", "Letač početnik", "10 ili više u Letaču"],
+  ["letac", 30, "🦅", "Letač majstor", "30 ili više u Letaču"],
 ];
 
 // info = {best, scores: {igra: rezultat}} -> [[emoji, ime, opis, dobijen]]

@@ -27,7 +27,7 @@
 //  loadBanner(ime) -> dataUrl|"", setBanner(dataUrl), removeBanner(ime)            (baner na profilu)
 //  subscribeFriends(uid, cb), addFriend(ime, trenutniBroj), removeFriend(ime)          (lista prijatelja, najviše FRIENDS_MAX)
 //  sendVerification(), refreshVerification() -> bool   (potvrda email adrese; profil ima emailVerified)
-//  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris)
+//  loadScores(igra) -> [{id,name,score}], submitScore(igra, rezultat), removeScore(igra, id)   (tabela rezultata: zmijice, blast, tetris, letac)
 //  loadWeekly(igra, nedeljaUnazad=0), submitWeekly(igra, rezultat), removeWeekly(igra, id)   (nedeljna tabela, isto što i gore ali za tekuću nedelju)
 //  searchUsers(pocetakImena) -> [{id,name}]            (pretraga korisnika po početku imena)
 //  loadLevels(imena) -> {ime: xp|null}, setXp(xp)   (XP za bedž nivoa pored imena; upisuje ga vlasnik)
@@ -289,8 +289,8 @@ export const SAVED_MAX = 100; // sačuvanih objava po korisniku
 export const MUTED_MAX = 100; // utišanih četova po korisniku
 // Reakcije: mapa {uid: emoji} na objavi ili poruci; jedan emoji po korisniku. Ista lista mora da stoji u firestore.rules.
 export const REACTIONS = ["👍", "💖", "😂", "😮", "😢", "🔥"];
-export const SCORE_GAMES = ["zmijice", "blast", "tetris"];
-const scoreMax = (g) => (g === "zmijice" ? 400 : g === "tetris" ? 999999 : 100000);
+export const SCORE_GAMES = ["zmijice", "blast", "tetris", "letac"];
+const scoreMax = (g) => (g === "zmijice" ? 400 : g === "tetris" ? 999999 : g === "letac" ? 500 : 100000);
 // Ključ nedelje (ISO), npr. "zmijice_2026-W50"; nedelja počinje ponedeljkom. Odlučuje uređaj, pa pravila ne mogu da ga provere.
 export function weekKey(game, d = new Date()) {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));

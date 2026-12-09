@@ -7,6 +7,7 @@ export const GAME_LIST = [
   { id: "zmijice", name: "Zmijice", emoji: "🐍", desc: "Jedi jabuke i ne udari u sebe." },
   { id: "blast", name: "Block Blast", emoji: "🧱", desc: "Slaži blokove i briši pune redove." },
   { id: "tetris", name: "Tetris", emoji: "🧩", desc: "Slaži padajuće figure i briši redove." },
+  { id: "letac", name: "Letač", emoji: "🐦", desc: "Dodiruj da zamahneš i prođi kroz procepe." },
   { id: "iksoks", name: "Iks-oks", emoji: "⭕", desc: "Protiv računara ili udvoje." },
 ];
 
@@ -66,13 +67,13 @@ export function mountGames(root, game, ctx = {}) {
     onCleanup(() => document.documentElement.classList.remove("in-game"));
   }
   const board = BOARD_GAMES.includes(game) ? mountBoard(root.querySelector(".g-wrap"), ctx, game) : null;
-  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, tetris: mountTetris, iksoks: mountTtt })[game](box, board);
+  ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, tetris: mountTetris, letac: mountFlap, iksoks: mountTtt })[game](box, board);
 }
 
 /* --------------------------- tabela rezultata --------------------------- */
 
-const BOARD_GAMES = ["zmijice", "blast", "tetris"];
-const LOCAL_BEST = { zmijice: "snake", blast: "blast", tetris: "tetris" };
+const BOARD_GAMES = ["zmijice", "blast", "tetris", "letac"];
+const LOCAL_BEST = { zmijice: "snake", blast: "blast", tetris: "tetris", letac: "flap" };
 
 // Prikazuje deset najboljih rezultata za igru. Vraća { submit(rezultat) } za slanje novog rekorda.
 function mountBoard(wrap, ctx, game) {
@@ -169,11 +170,12 @@ function hub(root, ctx) {
     zmijice: st.snake ? `Rekord: ${st.snake}` : "",
     blast: st.blast ? `Rekord: ${st.blast}` : "",
     tetris: st.tetris ? `Rekord: ${st.tetris}` : "",
+    letac: st.flap ? `Rekord: ${st.flap}` : "",
     iksoks: st.ttt ? `Pobede: ${st.ttt.w || 0}` : "",
   };
   root.innerHTML = `<div class="g-wrap">
     <h1 class="g-title">Igre</h1>
-    <p class="g-sub">Mala pauza od foruma. Igre protiv računara rade na tvom uređaju, a najbolji rezultati u Zmijicama, Block Blastu i Tetrisu idu u zajedničku tabelu.</p>
+    <p class="g-sub">Mala pauza od foruma. Igre protiv računara rade na tvom uređaju, a najbolji rezultati u Zmijicama, Block Blastu, Tetrisu i Letaču idu u zajedničku tabelu.</p>
     <div class="g-hub">${GAME_LIST.map((g) => `
       <a class="g-card" href="#/igre/${g.id}">
         <span class="g-card-emoji" aria-hidden="true">${g.emoji}</span>
@@ -859,6 +861,193 @@ function mountSnake(box, board) {
     if (t.dataset.dir) { if (e.detail === 0) dirBtn(t); return; } // detail 0 = tastatura
     if (t.dataset.act === "go") start();
     else if (t.dataset.act === "pause") { if (state === "run") pause(); else if (state === "pause") start(); }
+  });
+  reset();
+}
+
+/* --------------------------------- Letač --------------------------------- */
+// Ptica pada, dodir je zamah. Prolaziš kroz procepe između stubova, svaki prođeni stub je jedan poen.
+
+function mountFlap(box, board) {
+  const W = 300, H = 400;
+  const BX = 80, R = 11;            // položaj i poluprečnik ptice
+  const GRAV = 1500, FLAP = -430;   // px/s², px/s
+  const PW = 52, SPACING = 190, FLOOR = H - 14;
+  let best = load().flap || 0;
+  box.innerHTML = `
+    <div class="g-stats">
+      <div>Prepreke <b data-r="score">0</b></div>
+      <div>Rekord <b data-r="best">${best}</b></div>
+      <button type="button" class="btn ghost" data-act="pause">Pauza</button>
+    </div>
+    <div class="g-canvas-wrap g-fl">
+      <canvas width="${W}" height="${H}" aria-label="Tabla za Letača"></canvas>
+      <div class="g-overlay"></div>
+    </div>
+    <p class="g-hint">Dodirni ekran, klikni ili pritisni razmak za zamah. Prođi kroz procepe između stubova.</p>`;
+  const wrap = box.querySelector(".g-canvas-wrap");
+  const cv = box.querySelector("canvas");
+  const ctx = cv.getContext("2d");
+  const overlay = box.querySelector(".g-overlay");
+  const out = (k) => box.querySelector(`[data-r="${k}"]`);
+
+  let y, vy, pipes, score, state, raf = 0, last = 0, t = 0, deadAt = 0, colors;
+  const stars = Array.from({ length: 36 }, () => ({ x: Math.random() * W, y: Math.random() * (H - 40), s: 0.6 + Math.random() * 1.4 }));
+
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n, d) => cs.getPropertyValue(n).trim() || d;
+    colors = { up: v("--up", "#2ef2a0"), pink: v("--pink", "#ff4fa3") };
+  }
+  const speed = () => 120 + Math.min(score, 40) * 2.2; // postepeno brže
+
+  function reset() {
+    cancelAnimationFrame(raf);
+    y = H / 2; vy = 0; pipes = []; score = 0; t = 0; state = "ready";
+    readColors();
+    out("score").textContent = "0";
+    draw();
+    showOverlay();
+  }
+
+  function showOverlay() {
+    if (state === "run") { overlay.hidden = true; return; }
+    overlay.hidden = false;
+    const txt = {
+      ready: ["Spreman?", "Kreni"],
+      pause: ["Pauza", "Nastavi"],
+      over: ["Kraj igre.", "Igraj ponovo"],
+    }[state];
+    overlay.innerHTML = `<p>${txt[0]}</p>${state === "over" ? `<p class="g-bigscore">${score}</p>` : ""}<button type="button" class="btn" data-act="go">${txt[1]}</button>`;
+  }
+
+  function start() {
+    if (state === "over") { if (performance.now() - deadAt < 400) return; reset(); }
+    if (state === "run") return;
+    state = "run";
+    showOverlay();
+    last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+  function pause() {
+    if (state !== "run") return;
+    state = "pause";
+    cancelAnimationFrame(raf);
+    showOverlay();
+  }
+  function die() {
+    state = "over";
+    deadAt = performance.now();
+    cancelAnimationFrame(raf);
+    if (score > best) {
+      best = score;
+      update((o) => { o.flap = best; });
+      out("best").textContent = String(best);
+    }
+    if (board) board.submit(score);
+    draw();
+    showOverlay();
+  }
+  function flap() {
+    if (state === "run") vy = FLAP;
+    else if (state === "ready" || state === "pause") { start(); vy = FLAP; }
+    else if (state === "over") start();
+  }
+
+  function frame(now) {
+    if (state !== "run") return;
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now; t += dt;
+    vy += GRAV * dt; y += vy * dt;
+    if (y < R) { y = R; vy = Math.max(vy, 0); }
+    const sp = speed();
+    pipes.forEach((p) => { p.x -= sp * dt; });
+    if (!pipes.length || pipes[pipes.length - 1].x < W - SPACING) {
+      const gap = Math.max(98, 124 - Math.floor(score / 6) * 2);
+      pipes.push({ x: W + 10, gap, top: 50 + Math.random() * (FLOOR - gap - 100), passed: false });
+    }
+    if (pipes[0].x + PW < -2) pipes.shift();
+    let hit = y + R >= FLOOR;
+    for (const p of pipes) {
+      if (!p.passed && p.x + PW < BX - R) { p.passed = true; score++; out("score").textContent = String(score); }
+      if (BX + R * 0.85 > p.x && BX - R * 0.85 < p.x + PW && (y - R * 0.85 < p.top || y + R * 0.85 > p.top + p.gap)) hit = true;
+    }
+    draw();
+    if (hit) { die(); return; }
+    raf = requestAnimationFrame(frame);
+  }
+
+  function rr(x, yy, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, yy, w, h, r); else ctx.rect(x, yy, w, h);
+    ctx.fill();
+  }
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(255,255,255,.55)";
+    stars.forEach((s, i) => { const x = ((s.x - t * (6 + s.s * 6) + W * 4) % W); ctx.fillRect(x, s.y, s.s, s.s); void i; });
+    pipes.forEach((p) => {
+      ctx.fillStyle = colors.up;
+      rr(p.x, -10, PW, p.top + 10, 6);
+      rr(p.x, p.top + p.gap, PW, H - p.top - p.gap, 6);
+      for (const cy of [p.top - 16, p.top + p.gap]) {
+        ctx.fillStyle = colors.up; rr(p.x - 4, cy, PW + 8, 16, 5);
+        ctx.fillStyle = "rgba(255,255,255,.28)"; rr(p.x - 4, cy, PW + 8, 16, 5);
+      }
+    });
+    ctx.fillStyle = "rgba(140,140,180,.22)";
+    ctx.fillRect(0, FLOOR, W, H - FLOOR);
+    // ptica
+    ctx.save();
+    ctx.translate(BX, y);
+    ctx.rotate(Math.max(-0.5, Math.min(1, vy / 600)));
+    ctx.fillStyle = "#5cb8ff";
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(-1, 3, R * 0.6, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = "#2b7fd0";
+    ctx.beginPath(); ctx.ellipse(-4, 1 + Math.sin(t * 22) * 2.5, 6, 3.5, -0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ff9f43";
+    ctx.beginPath(); ctx.moveTo(R - 1, -1); ctx.lineTo(R + 7, 2); ctx.lineTo(R - 1, 5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(4, -4, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#0d0b1a";
+    ctx.beginPath(); ctx.arc(5, -4, 1.6, 0, Math.PI * 2); ctx.fill();
+    if (window.GLAS_XMAS) { // novogodišnja kapa
+      ctx.fillStyle = "#e5333f";
+      ctx.beginPath(); ctx.moveTo(-8, -R + 3); ctx.lineTo(7, -R + 1); ctx.lineTo(-2, -R - 11); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(-9, -R + 1, 17, 4);
+      ctx.beginPath(); ctx.arc(-2, -R - 11, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  const onKey = (e) => {
+    if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ([" ", "ArrowUp", "w", "W"].includes(e.key) && !(e.target.closest && e.target.closest("button"))) { e.preventDefault(); flap(); }
+    else if (e.key === "p" || e.key === "P") { if (state === "run") pause(); else if (state === "pause") start(); }
+  };
+  window.addEventListener("keydown", onKey);
+  const onVis = () => { if (document.hidden) pause(); };
+  document.addEventListener("visibilitychange", onVis);
+  onCleanup(() => {
+    window.removeEventListener("keydown", onKey);
+    document.removeEventListener("visibilitychange", onVis);
+    cancelAnimationFrame(raf);
+  });
+
+  // zamah na dodir (ne na podizanje prsta, da ne kasni)
+  wrap.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    e.preventDefault();
+    flap();
+  });
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.act === "go") { if (state === "over") reset(); start(); if (state === "run") vy = FLAP; }
+    else if (b.dataset.act === "pause") { if (state === "run") pause(); else if (state === "pause") start(); }
   });
   reset();
 }

@@ -1007,3 +1007,7 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 .share-row:hover { border-color: rgb(var(--dm-accent, 37 172 232)); }
 .share-none { color: var(--ink-2); margin: 0; }
 .share-apps { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Letač */
+.g-canvas-wrap.g-fl { width: auto; height: clamp(280px, calc(100dvh - 340px), 520px); aspect-ratio: 3 / 4; touch-action: none; cursor: pointer; }
+.g-bigscore { font-size: 2.4rem !important; font-weight: 800; }
