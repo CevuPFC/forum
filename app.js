@@ -1870,8 +1870,9 @@ function resizeToJpeg(file) {
   });
 }
 
-// Baner: centriran isečak odnosa 3:1, 900x300, JPEG koji staje u dokument baze.
-function bannerFromFile(file) {
+// Baner: isečak odnosa 3:1, 900x300, JPEG koji staje u dokument baze.
+// crop = {x, y, w, h} (deo slike od 0 do 1); bez njega se uzima centriran isečak.
+function bannerFromFile(file, crop) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -1887,8 +1888,12 @@ function bannerFromFile(file) {
           ctx.fillStyle = "#fff";
           ctx.fillRect(0, 0, w, h);
           const k = Math.max(w / img.width, h / img.height); // popuni ceo baner
-          const sw = w / k, sh = h / k;
-          ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, w, h);
+          let sw = w / k, sh = h / k, sx = (img.width - sw) / 2, sy = (img.height - sh) / 2;
+          if (crop) {
+            sw = Math.min(img.width, crop.w * img.width); sh = Math.min(img.height, crop.h * img.height);
+            sx = Math.min(img.width - sw, Math.max(0, crop.x * img.width)); sy = Math.min(img.height - sh, Math.max(0, crop.y * img.height));
+          }
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
           const out = c.toDataURL("image/jpeg", q);
           if (out.length <= BANNER_MAX) return resolve(out);
         }
@@ -1900,13 +1905,70 @@ function bannerFromFile(file) {
   });
 }
 
-async function uploadBanner(file) {
+// Izbor dela slike za baner: prevuci sliku i približi je klizačem.
+function cropBannerDialog(file) {
+  if (!/^image\//.test(file.type)) { toast("Izaberi sliku (JPG, PNG ili WebP)."); return; }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onerror = () => { URL.revokeObjectURL(url); toast("Ovu sliku ne mogu da otvorim. Probaj JPG ili PNG."); };
+  img.onload = () => {
+    openDialog(`<h2>Izaberi deo slike za baner</h2>
+      <p>Prevuci sliku da namestiš kadar, a klizačem je približi.</p>
+      <div class="crop-frame" id="crop-frame"><img id="crop-img" src="${url}" alt="" draggable="false"></div>
+      <label class="field"><span>Zumiranje</span><input id="crop-zoom" type="range" min="1" max="4" step="0.01" value="1"></label>
+      <div class="row">
+        <button class="btn" type="button" data-action="close-dialog">Otkaži</button>
+        <button class="btn btn-primary" type="button" id="crop-save">Sačuvaj baner</button>
+      </div>`);
+    $("#dlg").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
+    const frame = $("#crop-frame"), im = $("#crop-img"), zoom = $("#crop-zoom");
+    const fw = frame.clientWidth, fh = frame.clientHeight;
+    const base = Math.max(fw / img.width, fh / img.height); // najmanje zumiranje: slika popunjava ceo okvir
+    let k = base, ox = (fw - img.width * k) / 2, oy = (fh - img.height * k) / 2;
+    const paint = () => {
+      ox = Math.min(0, Math.max(fw - img.width * k, ox));
+      oy = Math.min(0, Math.max(fh - img.height * k, oy));
+      im.style.width = img.width * k + "px"; im.style.height = img.height * k + "px";
+      im.style.transform = `translate(${ox}px, ${oy}px)`;
+    };
+    const setZoom = (z) => { // zumira oko središta okvira
+      const cx = (fw / 2 - ox) / k, cy = (fh / 2 - oy) / k;
+      k = base * z; ox = fw / 2 - cx * k; oy = fh / 2 - cy * k;
+      paint();
+    };
+    paint();
+    zoom.addEventListener("input", () => setZoom(Number(zoom.value)));
+    frame.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      zoom.value = String(Math.min(4, Math.max(1, Number(zoom.value) - e.deltaY / 500)));
+      setZoom(Number(zoom.value));
+    }, { passive: false });
+    let drag = null;
+    frame.addEventListener("pointerdown", (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox, oy }; frame.setPointerCapture(e.pointerId); });
+    frame.addEventListener("pointermove", (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      ox = drag.ox + e.clientX - drag.x; oy = drag.oy + e.clientY - drag.y;
+      paint();
+    });
+    const stop = () => { drag = null; };
+    frame.addEventListener("pointerup", stop);
+    frame.addEventListener("pointercancel", stop);
+    $("#crop-save").addEventListener("click", () => {
+      const crop = { x: -ox / k / img.width, y: -oy / k / img.height, w: fw / k / img.width, h: fh / k / img.height };
+      closeDialog();
+      uploadBanner(file, crop);
+    });
+  };
+  img.src = url;
+}
+
+async function uploadBanner(file, crop) {
   const box = document.getElementById("photo-error");
   if (box) box.textContent = "";
   try {
     if (!state.user) return;
     if (!/^image\//.test(file.type)) throw new Error("Izaberi sliku (JPG, PNG ili WebP).");
-    const dataUrl = await bannerFromFile(file);
+    const dataUrl = await bannerFromFile(file, crop);
     await backend.setBanner(dataUrl);
     banners[state.user.username.toLowerCase()] = dataUrl;
     toast("Baner je promenjen");
@@ -2404,7 +2466,7 @@ function bindEvents() {
       return;
     }
     if (e.target.id === "banner-input" && e.target.files && e.target.files[0]) {
-      uploadBanner(e.target.files[0]);
+      cropBannerDialog(e.target.files[0]);
       e.target.value = "";
       return;
     }
