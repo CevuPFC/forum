@@ -955,3 +955,7 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
     will-change: auto !important; contain: none !important; perspective: none !important; animation: none !important;
   }
 }
+
+/* zmijice: velike strelice za palac */
+.g-snake-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(100%, 340px); margin: 0 auto; gap: 8px; }
+.g-snake-pad button { height: 68px; font-size: 2rem; }

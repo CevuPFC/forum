@@ -649,7 +649,7 @@ function mountSnake(box, board) {
       <canvas width="${N * CELL}" height="${N * CELL}" aria-label="Tabla za zmijice"></canvas>
       <div class="g-overlay"></div>
     </div>
-    <div class="g-dpad" aria-label="Strelice">
+    <div class="g-dpad g-snake-pad" aria-label="Strelice">
       <button type="button" data-dir="0,-1" aria-label="Gore">▲</button>
       <button type="button" data-dir="-1,0" aria-label="Levo">◀</button>
       <button type="button" data-dir="0,1" aria-label="Dole">▼</button>
@@ -760,8 +760,8 @@ function mountSnake(box, board) {
     const last = queue.length ? queue[queue.length - 1] : dir;
     if ((x === -last.x && y === -last.y) || (x === last.x && y === last.y)) return;
     if (queue.length < 2) queue.push({ x, y });
-    // skret ne čeka kraj tika: ako je prošlo bar 40% tika, odmah napravi korak
-    if (state === "run" && queue.length === 1 && performance.now() - lastStep > speed() * 0.4) { clearTimeout(timer); step(); return; }
+    // skret ne čeka kraj tika: ako je prošlo bar 12% tika, odmah napravi korak
+    if (state === "run" && queue.length === 1 && performance.now() - lastStep > speed() * 0.12) { clearTimeout(timer); step(); return; }
     if (state === "ready" || state === "pause") start();
   }
 
@@ -826,7 +826,7 @@ function mountSnake(box, board) {
   wrap.addEventListener("pointermove", (e) => {
     if (pid !== e.pointerId) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 14) return;
     if (Math.abs(dx) > Math.abs(dy)) turn(dx > 0 ? 1 : -1, 0); else turn(0, dy > 0 ? 1 : -1);
     sx = e.clientX; sy = e.clientY;
   });
