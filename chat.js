@@ -49,7 +49,7 @@ export function chatUnread(chats, user, blocks = []) {
 }
 
 const dmOther = (c, uid) => c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "";
-const chatTitle = (c, uid) => (c.type === "group" ? c.name : c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "Čet");
+export const chatTitle = (c, uid) => (c.type === "group" ? c.name : c.memberNames[c.members.indexOf(uid) === 0 ? 1 : 0] || "Čet");
 
 const blocksOf = (ctx) => (ctx.blocks ? ctx.blocks() : []);
 const isBlockedName = (ctx, name) => {

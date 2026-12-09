@@ -10,7 +10,7 @@ import { reactionsHtml } from "./reactions.js";
 import { achievementList, currentStreak, STREAK_BADGES } from "./achievements.js";
 import { qrSvg } from "./qr.js";
 import { mountGames, unmountGames, gameName, loadWinners } from "./games.js";
-import { mountChat, unmountChat, chatUnread } from "./chat.js";
+import { mountChat, unmountChat, chatUnread, visibleChats, chatTitle } from "./chat.js";
 
 /* ------------------------------------------------------------------ */
 /* Stanje                                                              */
@@ -107,7 +107,8 @@ function formatBody(text) {
     }
     const trail = (m.match(/[.,;:!?)]+$/) || [""])[0];
     const url = trail ? m.slice(0, -trail.length) : m;
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
+    const own = url.startsWith(`${location.origin}${location.pathname}#/`);
+    return `<a href="${url}"${own ? "" : ' target="_blank" rel="noopener noreferrer nofollow"'}>${url}</a>${trail}`;
   });
 }
 
@@ -175,6 +176,7 @@ const icon = {
   flag: svg('<path d="M5 21V4h12l-2 4 2 4H5"/>'),
   trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
   reply: svg('<path d="M9 14L4 9l5-5M4 9h9a7 7 0 017 7v3"/>'),
+  share: svg('<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>'),
   link: svg('<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>', 15),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', 18),
   moon: svg('<path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/>', 18),
@@ -904,6 +906,36 @@ function inviteView() {
     <button class="btn" type="button" data-action="auth" data-value="login">Već imam nalog</button></p></div>`;
 }
 
+const postLink = (id) => `${location.origin}${location.pathname}#/p/${enc(id)}`;
+
+// Deljenje objave: prvo četovi i prijatelji u Glasu, pa druge aplikacije (WhatsApp, Viber, Telegram, "Više…" sa telefona).
+function shareDialog(p) {
+  const url = postLink(p.id);
+  const msg = encodeURIComponent(`${p.title} ${url}`);
+  let rows = "";
+  if (state.user) {
+    const chats = visibleChats(state.chats, state.user.uid, state.blocks).sort((a, b) => b.lastAt - a.lastAt).slice(0, 12);
+    const withDm = new Set(chats.filter((c) => c.type === "dm").map((c) => chatTitle(c, state.user.uid).toLowerCase()));
+    rows = chats.map((c) => {
+      const t = chatTitle(c, state.user.uid);
+      return `<li><button class="share-row" type="button" data-action="share-to" data-id="${esc(p.id)}" data-chat="${esc(c.id)}" data-label="${esc(t)}">${c.type === "group" ? "👥" : avatar(t, "sm")}<span>${esc(t)}</span></button></li>`;
+    }).join("") + state.friends.filter((f) => !withDm.has(f.id)).slice(0, 12).map((f) =>
+      `<li><button class="share-row" type="button" data-action="share-to" data-id="${esc(p.id)}" data-friend="${esc(f.name || f.id)}" data-label="${esc(f.name || f.id)}">${avatar(f.name || f.id, "sm")}<span>${esc(f.name || f.id)}</span></button></li>`).join("");
+  }
+  openDialog(`<h2>Podeli objavu</h2>
+    <p class="share-title">${esc(p.title)}</p>
+    ${state.user ? `<h3 class="share-h">U Glasu</h3>${rows ? `<ul class="share-list">${rows}</ul>` : `<p class="share-none">Još nemaš četove ni prijatelje. Pošalji link na drugi način.</p>`}` : ""}
+    <h3 class="share-h">Drugde</h3>
+    <div class="share-apps">
+      <a class="btn" href="https://wa.me/?text=${msg}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      <a class="btn" href="viber://forward?text=${msg}">Viber</a>
+      <a class="btn" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(p.title)}" target="_blank" rel="noopener noreferrer">Telegram</a>
+      <button class="btn" type="button" data-action="share-copy" data-id="${esc(p.id)}">Kopiraj link</button>
+      ${navigator.share ? `<button class="btn btn-primary" type="button" data-action="share-more" data-id="${esc(p.id)}">Više… (Instagram i ostalo)</button>` : ""}
+    </div>
+    <div class="row"><button class="btn" type="button" data-action="close-dialog">Zatvori</button></div>`);
+}
+
 function inviteLink() {
   return `${location.origin}${location.pathname}#/pozovi/${enc(state.user.username)}`;
 }
@@ -1151,6 +1183,7 @@ function postFoot(p, full) {
       ? `<span class="pill" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</span>`
       : `<a class="pill" href="#/p/${esc(p.id)}" aria-label="${pluralComments(p.commentCount || 0)}">${icon.comment} ${p.commentCount || 0}</a>`}
     ${state.user ? savePill(p.id) : ""}
+    <button class="pill ghost" type="button" data-action="share-post" data-id="${esc(p.id)}">${icon.share} Podeli</button>
     ${canReport(p) ? `<button class="pill ghost" type="button" data-action="report" data-type="post" data-id="${esc(p.id)}">${icon.flag} Prijavi</button>` : ""}
     ${full && canEdit(p) ? `<button class="pill ghost" type="button" data-action="edit-post" data-id="${esc(p.id)}">✎ Izmeni</button>` : ""}
     ${canDelete(p) ? `<button class="pill ghost danger" type="button" data-action="delete-post" data-id="${esc(p.id)}">${icon.trash} Obriši</button>` : ""}
@@ -2147,6 +2180,31 @@ async function runAction(el) {
       const link = inviteLink();
       try { await navigator.clipboard.writeText(link); } catch (_) { const i = $("#invite-link"); i.select(); document.execCommand("copy"); }
       return toast("Link je kopiran");
+    }
+    case "share-post": {
+      const p = state.post && state.post.id === id ? state.post : state.posts.find((x) => x.id === id) || state.savedExtra[id];
+      if (p) shareDialog(p);
+      return;
+    }
+    case "share-to": {
+      const p = state.post && state.post.id === id ? state.post : state.posts.find((x) => x.id === id) || state.savedExtra[id];
+      if (!p || !state.user) return;
+      el.disabled = true;
+      try {
+        const cid = el.dataset.chat || (await backend.openDm(el.dataset.friend));
+        await backend.sendMessage(cid, `${p.title}\n${postLink(p.id)}`, null, "");
+        closeDialog();
+        toast(`Poslato: ${el.dataset.label}`);
+      } catch (e) { el.disabled = false; toast(e.message || "Nije poslato."); }
+      return;
+    }
+    case "share-copy":
+      try { await navigator.clipboard.writeText(postLink(id)); toast("Link objave je kopiran"); } catch (_) { toast(postLink(id)); }
+      return;
+    case "share-more": {
+      const p = state.post && state.post.id === id ? state.post : state.posts.find((x) => x.id === id) || state.savedExtra[id];
+      try { await navigator.share({ title: p ? p.title : "Glas", url: postLink(id) }); } catch (_) { /* odustao */ }
+      return;
     }
     case "invite-share":
       try { await navigator.share({ title: "Glas", text: "Dođi na Glas", url: inviteLink() }); } catch (_) { /* odustao */ }
