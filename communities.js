@@ -87,6 +87,8 @@ export const FORUM_EMOJIS = ["🎨", "📚", "🐶", "🍕", "🚗", "✈️", "
 const COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 export const isBuiltin = (id) => BUILTIN.some((c) => c.id === id);
+// NSFW forum (18+): njegove objave se ne prikazuju u "Sve objave", pretrazi ni na profilima
+export const isNsfw = (id) => COMMUNITIES.some((c) => c.id === id && c.nsfw === true);
 
 // Naziv -> adresa foruma: "Škola i život!" -> "skola-i-zivot"
 export function slugify(name) {
@@ -124,6 +126,7 @@ export function setCustomForums(list) {
       emoji: String(f.emoji || "💬"),
       color: COLOR_RE.test(f.color || "") ? f.color : "#8B7CFF",
       adminOnly: f.adminOnly === true,
+      nsfw: f.nsfw === true,
       custom: true,
       createdBy: f.createdBy || "",
       createdAt: f.createdAt || 0,

@@ -963,3 +963,7 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 /* pravila foruma */
 .aside .panel ol li b { font-weight: 800; letter-spacing: 0.01em; }
 .aside .panel .rules-sign { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted, var(--ink-2, inherit)); font-style: italic; }
+
+/* NSFW forumi */
+.nsfw-tag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; vertical-align: middle; color: #fff; background: #d6283c; }
+.nsfw-gate .row { justify-content: center; margin-top: 14px; }

@@ -1,6 +1,6 @@
 import * as siteConfig from "./firebase-config.js";
 const { firebaseConfig, settings } = siteConfig;
-import { COMMUNITIES, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
+import { COMMUNITIES, isNsfw, ALL_FORUMS, FORUM_LIMITS, FORUM_COLORS, FORUM_EMOJIS, getCommunity, setCustomForums } from "./communities.js";
 import { createBackend, LIMITS, PHOTO_MAX, BANNER_MAX } from "./db.js";
 import { uploads } from "./uploads-config.js";
 import { isNative, APK_URL, initNative } from "./native.js";
@@ -805,7 +805,7 @@ function renderSidebar() {
     <h2 class="side-h">Forumi</h2>
     <ul>
       <li><a class="side-link" href="#/"${cur(r.name === "feed" && !r.community)}>${emo(ALL_FORUMS)}Sve objave</a></li>
-      ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}</a></li>`).join("")}
+      ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}${nsfwTag(c)}</a></li>`).join("")}
       ${reportsLink}
     </ul>
     <h2 class="side-h">Zabava</h2>
@@ -936,7 +936,7 @@ function savedView() {
   if (!state.savedReady) return loadingView();
   const list = state.saved
     .map((id) => state.posts.find((p) => p.id === id) || state.savedExtra[id])
-    .filter((p) => p && !isBlocked(p.authorName));
+    .filter((p) => p && !isBlocked(p.authorName) && (nsfwOk() || !isNsfw(p.community)));
   const head = `<section class="feed-head"><div class="feed-title">${emo({ emoji: "⭐", color: "#F5B301" }, "lg")}<h1>Sačuvano</h1></div>
     <p class="feed-desc">Objave koje si sačuvao zvezdicom. Vidiš ih samo ti.</p></section>`;
   return head + (list.length
@@ -1175,6 +1175,11 @@ function sortBar() {
   </div></div>`;
 }
 
+// NSFW forumi (18+): potvrda se pamti na ovom uređaju
+const nsfwOk = () => { try { return localStorage.getItem("glas.nsfw18") === "1"; } catch (_) { return false; } };
+const nsfwTag = (c) => (c && c.nsfw ? '<span class="nsfw-tag">18+</span>' : "");
+const nsfwGate = (c) => `<div class="panel empty nsfw-gate"><h2>🔞 Sadržaj samo za odrasle</h2><p><b>${esc(c.name)}</b></p><p>Ovaj forum je označen kao NSFW i može da sadrži neprimeren sadržaj. Nastavi samo ako imaš 18 ili više godina.</p><div class="row"><a class="btn" href="#/">Nazad</a><button class="btn btn-primary" type="button" data-action="nsfw-ok">Imam 18+ i želim da vidim</button></div></div>`;
+
 function feedView() {
   const r = state.route;
   if (r.community && !COMMUNITIES.some((c) => c.id === r.community)) {
@@ -1184,12 +1189,12 @@ function feedView() {
   const c = r.community ? getCommunity(r.community) : null;
   const q = state.query.trim().toLowerCase();
 
-  let list = state.posts.filter((p) => (!c || p.community === c.id) && !isBlocked(p.authorName));
+  let list = state.posts.filter((p) => (c ? p.community === c.id : !isNsfw(p.community)) && !isBlocked(p.authorName));
   if (q) list = list.filter((p) => `${p.title} ${p.body} ${p.authorName}`.toLowerCase().includes(q));
   list = sortPosts(list);
 
   const head = `<section class="feed-head">
-    <div class="feed-title">${emo(c || ALL_FORUMS, "lg")}<h1>${c ? esc(c.name) : "Sve objave"}</h1></div>
+    <div class="feed-title">${emo(c || ALL_FORUMS, "lg")}<h1>${c ? esc(c.name) : "Sve objave"}${nsfwTag(c)}</h1></div>
     ${c ? `<p class="feed-desc">${esc(c.desc)}</p>` : ""}
     ${canEditForum(c) || canDeleteForum(c) ? `<div class="forum-tools">
       ${canEditForum(c) ? `<button class="btn btn-small" type="button" data-action="edit-forum" data-id="${esc(c.id)}">Uredi forum</button>` : ""}
@@ -1198,7 +1203,9 @@ function feedView() {
   </section>`;
 
   let body;
-  if (state.postsError) {
+  if (c && c.nsfw && !nsfwOk()) {
+    body = nsfwGate(c);
+  } else if (state.postsError) {
     body = `<div class="panel empty"><h2>Objave nisu učitane</h2><p>${esc(state.postsError.message)}</p></div>`;
   } else if (!state.postsLoaded) {
     body = loadingView();
@@ -1229,7 +1236,7 @@ function friendButtons(name) {
 
 function userView() {
   const name = state.route.username;
-  const list = sortPosts(state.posts.filter((p) => p.authorName.toLowerCase() === name.toLowerCase()));
+  const list = sortPosts(state.posts.filter((p) => p.authorName.toLowerCase() === name.toLowerCase() && !isNsfw(p.community)));
   const mine = state.user && state.user.username.toLowerCase() === name.toLowerCase();
   const canBanner = mine || (state.user && state.user.isAdmin);
   const bn = bannerOf(name);
@@ -1275,6 +1282,7 @@ function postView() {
   }
   const p = state.post;
   const c = getCommunity(p.community);
+  if (c.nsfw && !nsfwOk()) return nsfwGate(c);
 
   const article = `<article class="post post-full">
     ${postHead(p)}
@@ -1718,7 +1726,7 @@ function forumsDialog() {
   openDialog(`<h2>Forumi</h2>
     <ul class="forum-list sidebar-list" style="list-style:none;padding:0;margin:0">
       <li><a class="side-link" href="#/"${cur(r.name === "feed" && !r.community)}>${emo(ALL_FORUMS)}Sve objave</a></li>
-      ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}</a></li>`).join("")}
+      ${COMMUNITIES.map((c) => `<li><a class="side-link" href="#/f/${c.id}"${cur(r.name === "feed" && r.community === c.id)}>${emo(c)}${esc(c.name)}${nsfwTag(c)}</a></li>`).join("")}
       ${state.user ? `<li><a class="side-link" href="#/sacuvano">${emo({ emoji: "⭐", color: "#F5B301" })}Sačuvano</a></li>` : ""}
       ${state.user && state.user.isAdmin ? `<li><a class="side-link" href="#/prijave">${emo({ emoji: "🚩", color: "#FF4FA3" })}Prijave</a></li>` : ""}
     </ul>
@@ -1770,6 +1778,7 @@ function forumDialog(edit = null) {
       </div>
       <div class="field"><span>Boja</span><div class="swatches">${sw}</div></div>
       ${state.user && state.user.isAdmin && (!edit || edit.custom) ? `<label class="check"><input name="adminOnly" type="checkbox" ${edit && edit.adminOnly ? "checked" : ""}> Objavljuju samo moderatori (kao Novosti)</label>` : ""}
+      ${!edit || (edit.custom && state.user && state.user.isAdmin) ? `<label class="check"><input name="nsfw" type="checkbox" ${edit && edit.nsfw ? "checked" : ""}> 🔞 NSFW forum (18+): objave se ne vide u „Sve objave“, pretrazi ni na profilima</label>` : ""}
       <div class="form-error" role="alert"></div>
       <div class="row">
         <button class="btn" type="button" data-action="close-dialog">Otkaži</button>
@@ -2034,6 +2043,10 @@ async function runAction(el) {
     case "notifs-read-all":
       backend.markNotificationsRead(state.notifs.filter((n) => !n.read).map((n) => n.id));
       return;
+    case "nsfw-ok":
+      try { localStorage.setItem("glas.nsfw18", "1"); } catch (_) { /* bez memorije */ }
+      renderData();
+      return;
     case "edit-forum": {
       const c = COMMUNITIES.find((x) => x.id === id);
       if (c && canEditForum(c)) forumDialog(c);
@@ -2250,6 +2263,7 @@ async function submitForm(form) {
             emoji: String(fd.get("emoji")),
             color: String(fd.get("color")),
             adminOnly: fd.get("adminOnly") === "on",
+            nsfw: fd.get("nsfw") === "on",
           });
           closeDialog();
           toast("Forum je sačuvan");
@@ -2261,6 +2275,7 @@ async function submitForm(form) {
           emoji: String(fd.get("emoji")),
           color: String(fd.get("color")),
           adminOnly: fd.get("adminOnly") === "on",
+            nsfw: fd.get("nsfw") === "on",
         });
         closeDialog();
         toast("Forum je napravljen");

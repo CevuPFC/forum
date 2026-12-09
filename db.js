@@ -18,8 +18,8 @@
 //  report({targetType,targetId,postId,reason,snippet}), dismissReport(id)
 //  subscribeStaff(cb)                 cb(["admin", ...]) korisnička imena moderatora (za bedž)
 //  subscribeForums(cb, errCb)         forumi koje su napravili moderatori
-//  createForum({name,desc,emoji,color,adminOnly}) -> id    (svaki prijavljen korisnik; adminOnly samo admin)
-//  updateForum(id, {name,desc,emoji,color,adminOnly})   (autor foruma ili admin; ugrađene forume samo admin)
+//  createForum({name,desc,emoji,color,adminOnly,nsfw}) -> id    (svaki prijavljen korisnik; adminOnly samo admin)
+//  updateForum(id, {name,desc,emoji,color,adminOnly,nsfw})   (autor foruma ili admin; ugrađene forume samo admin; nsfw menja samo admin)
 //  deleteForum(id)                    (autor foruma ili admin; ugrađeni se ne brišu)
 //  subscribeNotifications(uid, cb), markNotificationsRead(ids), deleteNotifications(ids), clearNotifications()
 //  createComment({postId,parentId,body,postTitle,notify:[{uid,type}]})   type: "comment" | "reply"
@@ -173,7 +173,7 @@ function validateForum(input, isAdmin) {
   const id = slugify(f.name);
   if (id.length < 2) throw fail("Naziv mora sadržati bar dva slova ili broja.");
   if (isBuiltin(id) || COMMUNITIES.some((c) => c.id === id)) throw fail("Forum sa tim imenom već postoji.");
-  return { id, ...f, adminOnly: isAdmin && Boolean(input.adminOnly) };
+  return { id, ...f, adminOnly: isAdmin && Boolean(input.adminOnly), nsfw: Boolean(input.nsfw) };
 }
 
 // Pri izmeni naziva proveri da ga ne nosi neki drugi forum.
@@ -728,6 +728,7 @@ async function createFirebaseBackend(config, pushCfg) {
           emoji: f.emoji,
           color: f.color,
           adminOnly: f.adminOnly,
+          nsfw: f.nsfw,
           createdBy: me.uid,
           createdAt: serverTimestamp(),
         });
@@ -753,6 +754,7 @@ async function createFirebaseBackend(config, pushCfg) {
         } else {
           const patch = { ...f };
           if (me.isAdmin && typeof input.adminOnly === "boolean") patch.adminOnly = input.adminOnly;
+          if (me.isAdmin && typeof input.nsfw === "boolean") patch.nsfw = input.nsfw;
           await updateDoc(ref, patch);
         }
       } catch (e) {
@@ -1783,6 +1785,7 @@ function createDemoBackend() {
         if (!x) throw fail("Forum ne postoji.");
         if (x.createdBy !== m.uid && !m.isAdmin) throw fail("Nemaš dozvolu za ovu radnju.");
         if (m.isAdmin && typeof input.adminOnly === "boolean") x.adminOnly = input.adminOnly;
+        if (m.isAdmin && typeof input.nsfw === "boolean") x.nsfw = input.nsfw;
       }
       Object.assign(x, f);
       save();

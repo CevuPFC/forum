@@ -9,7 +9,7 @@ rules_version = '2';
 //  - ocenu (score) je moguće promeniti samo zajedno sa sopstvenim glasom, pa svako ima najviše jedan glas
 //  - brisati mogu autor i administratori; administrator je onaj čiji UID postoji u kolekciji "admins"
 //  - samo administratori mogu da objavljuju na forumu "novosti" i da čitaju prijave
-//  - svaki prijavljen korisnik može da napravi novi forum (kolekcija "forums"); menjaju i brišu ga autor i administratori
+//  - svaki prijavljen korisnik može da napravi novi forum (kolekcija "forums"), i da ga označi kao NSFW; menjaju i brišu ga autor i administratori (NSFW oznaku posle pravljenja menja samo administrator)
 //  - notifikacije (users/{uid}/notifications): pravi ih onaj ko komentariše, čita ih samo vlasnik
 //  - slike uz objave (kolekcija "images") i profilne slike (kolekcija "profiles") su mali JPEG-ovi u bazi
 //  - baner na profilu (kolekcija "banners") menja samo vlasnik naloga
@@ -63,7 +63,8 @@ service cloud.firestore {
         && d.desc is string && d.desc.size() <= 120
         && d.emoji is string && d.emoji.size() >= 1 && d.emoji.size() <= 16
         && d.color is string && d.color.matches('^#[0-9A-Fa-f]{6}$')
-        && d.adminOnly is bool;
+        && d.adminOnly is bool
+        && (!('nsfw' in d) || d.nsfw is bool);
     }
 
     // Ugrađeni forumi: lista mora da se poklapa sa BUILTIN u communities.js
@@ -143,7 +144,7 @@ service cloud.firestore {
       allow create: if signedIn() && emailOk()
         && fid.matches('^[a-z0-9-]{2,24}$')
         && (!builtinForum(fid) || isAdmin())
-        && request.resource.data.keys().hasOnly(['name', 'desc', 'emoji', 'color', 'adminOnly', 'createdBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'desc', 'emoji', 'color', 'adminOnly', 'nsfw', 'createdBy', 'createdAt'])
         && validForumFields(request.resource.data)
         && (request.resource.data.adminOnly == false || isAdmin())
         && request.resource.data.createdBy == request.auth.uid
@@ -152,9 +153,10 @@ service cloud.firestore {
       // Za ugrađene forume ovaj dokument čuva izmenjen izgled i menja ga samo moderator.
       allow update: if signedIn()
         && (resource.data.createdBy == request.auth.uid || isAdmin())
-        && onlyChanges(['name', 'desc', 'emoji', 'color', 'adminOnly'])
+        && onlyChanges(['name', 'desc', 'emoji', 'color', 'adminOnly', 'nsfw'])
         && validForumFields(request.resource.data)
-        && (request.resource.data.adminOnly == resource.data.adminOnly || isAdmin());
+        && (request.resource.data.adminOnly == resource.data.adminOnly || isAdmin())
+        && (request.resource.data.get('nsfw', false) == resource.data.get('nsfw', false) || isAdmin());
       allow delete: if signedIn() && (resource.data.createdBy == request.auth.uid || isAdmin());
     }
 
