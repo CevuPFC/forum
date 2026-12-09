@@ -823,18 +823,18 @@ function renderAside() {
   $("#aside").innerHTML = `
     <div class="panel">
       <h2>${c ? esc(c.name) : "O Glasu"}</h2>
-      <p>${c ? esc(c.desc) : "Mesto gde mladi pokreću teme o igricama, muzici, filmovima, sportu, mimovima i svemu ostalom."}</p>
+      <p>${c ? esc(c.desc) : "Šmekerski forum za razgovor o svemu i igranju šmekerskih mini igara."}</p>
       <a class="btn btn-primary wide" href="${newPostHref()}">Šta ima novo?</a>
       <button class="btn wide" type="button" data-action="invite" style="margin-top:8px">Pozovi prijatelje</button>
     </div>
     <div class="panel">
-      <h2>Pravila Glasa</h2>
+      <h2>Pravila foruma</h2>
       <ol>
-        <li>Zezanje da, vređanje ne.</li>
-        <li>Ne deli lične podatke, svoje ni tuđe.</li>
-        <li>Bez mržnje, pretnji i neprimerenog sadržaja.</li>
-        <li>Vidiš nešto sumnjivo? Prijavi.</li>
+        <li><b>BEZ OBJAVLJIVANJA PORNIĆA ILI BILO ČEGA BOLESNOG VAN NSFW FORUMA.</b></li>
+        <li>Bez spamovanja.</li>
+        <li>Ne deli ničije lične podatke, slike ili bilo šta slično.</li>
       </ol>
+      <p class="rules-sign">- срдачно, модератори Напаљени Кер и Чеву</p>
     </div>`;
 }
 

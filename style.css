@@ -959,3 +959,7 @@ html.is-native, html.is-native body { overscroll-behavior-y: none; }
 /* zmijice: velike strelice za palac */
 .g-snake-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(100%, 340px); margin: 0 auto; gap: 8px; }
 .g-snake-pad button { height: 68px; font-size: 2rem; }
+
+/* pravila foruma */
+.aside .panel ol li b { font-weight: 800; letter-spacing: 0.01em; }
+.aside .panel .rules-sign { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted, var(--ink-2, inherit)); font-style: italic; }

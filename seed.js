@@ -28,12 +28,12 @@ export function buildSeed() {
 
   P("p1", "novosti", "u-admin",
     "Dobro došli na Glas! Pročitaj ovo pre prve objave",
-    "Glas je mesto gde mladi pokreću teme o svemu što ih zanima: igrice, muzika, filmovi, sport, mimovi, školske muke.\n\n" +
-    "Pravila su kratka:\n" +
-    "1. Zezanje da, vređanje ne. Ko se ruga drugima, biva obrisan.\n" +
-    "2. Ne deli lične podatke, svoje ni tuđe: adrese, brojeve telefona, tuđe fotografije bez dozvole.\n" +
-    "3. Bez mržnje, pretnji i neprimerenog sadržaja.\n" +
-    "4. Vidiš nešto sumnjivo? Klikni „Prijavi“, moderatori će to pogledati.\n\n" +
+    "Glas je šmekerski forum za razgovor o svemu i igranje šmekerskih mini igara.\n\n" +
+    "Pravila foruma:\n" +
+    "1. BEZ OBJAVLJIVANJA PORNIĆA ILI BILO ČEGA BOLESNOG VAN NSFW FORUMA.\n" +
+    "2. Bez spamovanja.\n" +
+    "3. Ne deli ničije lične podatke, slike ili bilo šta slično.\n\n" +
+    "- срдачно, модератори Напаљени Кер и Чеву\n\n" +
     "Pokreni prvu temu, nema glupih pitanja.",
     70, 31);
 
