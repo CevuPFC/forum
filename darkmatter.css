@@ -983,3 +983,9 @@ html, body { overflow-x: clip; } /* iPhone inače dozvoli pomeranje u stranu zbo
   .c-conv .c-replybar { margin: 0 10px; border-radius: 10px; flex: none; }
   .c-conv .c-quote { background: rgb(255 255 255 / 0.06); }
 }
+
+/* Na telefonu (dodir) nema vidljivog klizača: smeta u četu i polju za pisanje */
+@media (pointer: coarse) {
+  html, body, * { scrollbar-width: none; }
+  *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+}
