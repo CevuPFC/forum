@@ -389,7 +389,7 @@ function conversation(box, ctx, user, cid) {
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); body.querySelector("form").requestSubmit(); }
     });
-    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; });
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; ta.style.overflowY = ta.scrollHeight > 120 ? "auto" : "hidden"; });
     if (!matchMedia("(pointer: coarse)").matches) ta.focus(); // na telefonu tastatura ne iskače sama
   }
 
