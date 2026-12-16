@@ -43,7 +43,7 @@
 //  subscribeMatches(uid, cb), inviteToGame({game,username}) -> id, answerInvite(id, "accept"|"decline"|"cancel")
 //  playMatch(id,{moves,status,result,turnUid}), resignMatch(id, "host"|"guest"), removeMatch(id)   (online igre)
 //  subscribeChats(uid, cb), subscribeMessages(cid, cb), openDm(ime) -> id, createGroup({name,usernames}) -> {id,failed}
-//  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst, odgovor, slika), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
+//  addGroupMember(cid, ime), leaveChat(cid), sendMessage(cid, tekst, odgovor, slika, glas), deleteMessage(cid, mid), cleanupMessages(cid)   (četovi)
 //  pushAvailable() -> "ok"|"config"|"browser"|"ios", pushState() -> {on, denied, prefs}, enablePush(prefs), disablePush(), setPushPrefs(prefs)
 //                                     (obaveštenja na telefonu; šalje ih server iz foldera glas-push)
 
@@ -261,6 +261,13 @@ function checkChatText(text) {
 }
 
 // slika u poruci: tekst "data:image/webp|jpeg;base64,..." do 200000 znakova (isto pravilo je u firestore.rules)
+// glasovna poruka: { data: "data:audio/mp4|webm|ogg;base64,...", dur: sekunde }, isto ograničenje kao u firestore.rules
+function checkChatVoice(v) {
+  if (!v) return null;
+  if (typeof v.data !== "string" || v.data.length > 200000 || !/^data:audio\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$/.test(v.data) || !Number.isInteger(v.dur) || v.dur < 1 || v.dur > 60)
+    throw fail("Glasovna poruka nije ispravna ili je predugačka.");
+  return v;
+}
 function checkChatImg(img) {
   if (!img) return "";
   if (typeof img !== "string" || img.length > 200000 || !/^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(img))
@@ -1246,11 +1253,12 @@ async function createFirebaseBackend(config, pushCfg) {
       }
     },
 
-    async sendMessage(cid, text, reply, img) {
+    async sendMessage(cid, text, reply, img, voice) {
       const me = needVerified();
       const t = checkChatText(text);
       const im = checkChatImg(img);
-      if (!t && !im) return;
+      const vo = checkChatVoice(voice);
+      if (!t && !im && !vo) return;
       const replyTo = checkReply(reply);
       try {
         const batch = writeBatch(db);
@@ -1260,8 +1268,9 @@ async function createFirebaseBackend(config, pushCfg) {
           expiresAt: Timestamp.fromMillis(Date.now() + CHAT_DAYS * 864e5),
           ...(replyTo ? { replyTo } : {}),
           ...(im ? { img: im } : {}),
+          ...(vo ? { voice: vo.data, vdur: vo.dur } : {}),
         });
-        batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t ? t.slice(0, 60) : "📷 Slika" });
+        batch.update(doc(db, "chats", cid), { lastAt: serverTimestamp(), lastBy: me.username, lastText: t ? t.slice(0, 60) : vo ? "Glasovna poruka" : "📷 Slika" });
         await batch.commit();
         pushNotify({ kind: "message", chatId: cid, msgId: msgRef.id });
       } catch (e) {
@@ -2231,11 +2240,12 @@ function createDemoBackend() {
       save();
     },
 
-    async sendMessage(cid, text, reply, img) {
+    async sendMessage(cid, text, reply, img, voice) {
       const m = need();
       const t = checkChatText(text);
       const im = checkChatImg(img);
-      if (!t && !im) return;
+      const vo = checkChatVoice(voice);
+      if (!t && !im && !vo) return;
       const replyTo = checkReply(reply);
       const c = (data.chats || []).find((x) => x.id === cid && x.members.includes(m.uid));
       if (!c) throw fail("Nemaš pristup ovom četu.");
@@ -2245,8 +2255,9 @@ function createDemoBackend() {
         id: newId(), authorId: m.uid, authorName: m.username, text: t, createdAt: Date.now(), expiresAt: Date.now() + CHAT_DAYS * 864e5,
         ...(replyTo ? { replyTo } : {}),
         ...(im ? { img: im } : {}),
+        ...(vo ? { voice: vo.data, vdur: vo.dur } : {}),
       });
-      Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t ? t.slice(0, 60) : "📷 Slika" });
+      Object.assign(c, { lastAt: Date.now(), lastBy: m.username, lastText: t ? t.slice(0, 60) : vo ? "Glasovna poruka" : "📷 Slika" });
       save();
     },
 

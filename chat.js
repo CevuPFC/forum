@@ -4,6 +4,7 @@
 import { reactionsHtml } from "./reactions.js";
 import { shrinkImage } from "./img.js";
 import { pickSticker, stkHtml, stkLabel, STK_ONLY } from "./stickers.js";
+import { micIcon, voiceHtml, voicePlayer, startRecording, fmtTime, VOICE_MAX_CHARS } from "./voice.js";
 const SEEN_KEY = "glas.chat.seen.v1";
 const HIDDEN_KEY = "glas.chat.hidden.v1";
 export const CHAT_DAYS = 7;
@@ -206,6 +207,10 @@ function list(box, ctx, user) {
 function conversation(box, ctx, user, cid) {
   let chat = null;
   let msgs = [];
+  let pendingVoice = null;
+  let rec = null;
+  let recTimer = 0;
+  const player = voicePlayer(box, (id) => (id === "pending" ? pendingVoice && pendingVoice.data : (msgs.find((m) => m.id === id) || {}).voice));
   let unsub = null;
   let waited = false;
   let pendingReport = "";
@@ -246,6 +251,9 @@ function conversation(box, ctx, user, cid) {
   fit();
   const fitTimers = [60, 250, 700, 1800].map((t) => setTimeout(fit, t)); // posle prelaza i animacija
   onCleanup(() => {
+    if (rec) rec.cancel();
+    clearInterval(recTimer);
+    player.stop();
     document.body.classList.remove("in-chat");
     fitTimers.forEach(clearTimeout);
     removeEventListener("resize", fit);
@@ -314,6 +322,7 @@ function conversation(box, ctx, user, cid) {
         ${showName ? `<span class="c-author">${esc(m.authorName)}${ctx.mark ? ctx.mark(m.authorName) : ""}</span>` : ""}
         ${m.replyTo ? `<div class="c-replied">↪ Odgovor na ${esc(m.replyTo.name)}</div><div class="c-quote" data-quote="${esc(m.replyTo.id || "")}">${esc(m.replyTo.text)}</div>` : ""}
         ${m.img ? `<button type="button" class="c-img-btn" data-act="img-open" aria-label="Otvori sliku"><img class="c-img" src="${esc(m.img)}" alt="Slika" loading="lazy"></button>` : ""}
+        ${m.voice ? voiceHtml(m.id, m.vdur) : ""}
         ${m.text ? (STK_ONLY.test(m.text) ? `<div class="c-sticker">${stkHtml(m.text.match(STK_ONLY)[1])}</div>` : `<div class="c-bubble">${ctx.format(m.text)}</div>`) : ""}
         ${reactionsHtml(m.reactions, user.uid, m.id, reactOpen === m.id, "data-act", false)}
         <div class="c-meta"><time>${timeOf(m.createdAt)}</time><button type="button" class="c-link" data-act="react-open" data-id="${esc(m.id)}">☺</button><button type="button" class="c-link" data-act="reply" data-id="${esc(m.id)}">Odgovori</button>${mine
@@ -333,10 +342,62 @@ function conversation(box, ctx, user, cid) {
     if (!bar) return;
     bar.hidden = !pendingImg;
     bar.innerHTML = pendingImg ? `<img src="${esc(pendingImg)}" alt="Slika za slanje"><button type="button" data-act="img-x" aria-label="Ukloni sliku">✕</button>` : "";
+    syncSend();
+  }
+
+  // Glasovna poruka (voice.js): snimak koji čeka slanje i plejer. Dugme za slanje se pojavi tek kad ima šta da se pošalje, a do tada je tu dugme za snimanje.
+  function syncSend() {
+    const f = body.querySelector("form.c-send");
+    if (f) f.classList.toggle("has-content", !!(f.text.value.trim() || pendingImg || pendingVoice));
+  }
+  function renderVoiceBar() {
+    const bar = body.querySelector(".c-voicebar");
+    if (!bar) return;
+    bar.hidden = !pendingVoice;
+    bar.innerHTML = pendingVoice ? `${voiceHtml("pending", pendingVoice.dur)}<button type="button" data-act="voice-x" aria-label="Ukloni snimak">✕</button>` : "";
+    syncSend();
+  }
+  function setRecUi(on) {
+    const f = body.querySelector("form.c-send");
+    if (!f) return;
+    f.classList.toggle("recording", on);
+    f.querySelector(".c-rec").hidden = !on;
+  }
+  async function startRec() {
+    if (rec) return;
+    player.stop();
+    let userCancel = false;
+    try {
+      const levels = Array(18).fill(0);
+      let last = 0;
+      const r = await startRecording((l) => {
+        const n = performance.now();
+        if (n - last < 70) return;
+        last = n;
+        levels.push(l); levels.shift();
+        body.querySelectorAll(".c-rec-bars i").forEach((b, i) => { b.style.height = 10 + levels[i] * 90 + "%"; });
+      });
+      rec = r;
+      const orig = r.cancel;
+      r.cancel = () => { userCancel = true; orig(); };
+      const t0 = Date.now();
+      setRecUi(true);
+      const tt = body.querySelector(".c-rec-time");
+      tt.textContent = "0:00";
+      recTimer = setInterval(() => { tt.textContent = fmtTime((Date.now() - t0) / 1000); }, 250);
+      r.done.then((res) => {
+        clearInterval(recTimer);
+        rec = null;
+        setRecUi(false);
+        if (res && res.data.length > VOICE_MAX_CHARS) ctx.toast("Snimak je predugačak.");
+        else if (res) { pendingVoice = res; renderVoiceBar(); }
+        else if (!userCancel) ctx.toast("Snimak je prekratak.");
+      });
+    } catch (e) { ctx.toast(e.message || "Snimanje nije uspelo."); }
   }
 
   function setReply(m) {
-    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: stkLabel(String(m.text || (m.img ? "📷 Slika" : ""))).replace(/\s+/g, " ").slice(0, 100) } : null;
+    replyTo = m ? { id: m.id || "", name: m.authorName || m.name, text: stkLabel(String(m.text || (m.img ? "📷 Slika" : m.voice ? "Glasovna poruka" : ""))).replace(/\s+/g, " ").slice(0, 100) } : null;
     selId = "";
     const bar = body.querySelector(".c-replybar");
     if (!bar) return;
@@ -367,6 +428,7 @@ function conversation(box, ctx, user, cid) {
     const lastMine = msgs.length && msgs[msgs.length - 1].authorId === user.uid;
     el.innerHTML = msgHtml();
     if (nearBottom || lastMine || !el.dataset.scrolled) { el.scrollTop = el.scrollHeight; el.dataset.scrolled = "1"; }
+    player.repaint();
   }
 
   function buildBody() {
@@ -374,6 +436,7 @@ function conversation(box, ctx, user, cid) {
       <div class="c-msgs" role="log" aria-live="polite" aria-label="Poruke"></div>
       <div class="c-replybar" hidden></div>
       <div class="c-imgbar" hidden></div>
+      <div class="c-voicebar" hidden></div>
       <form class="c-send" data-cform="send" autocomplete="off">
         <button type="button" class="c-attach" data-act="pick-img" aria-label="Dodaj sliku"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17.5l4.6-4.6a1.5 1.5 0 0 1 2.1 0l2.3 2.3 2.2-2.2a1.5 1.5 0 0 1 2.1 0L21 16"/></svg></button>
         <button type="button" class="c-attach c-cam" data-act="pick-cam" aria-label="Slikaj"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a1 1 0 0 0 .8-.4l.9-1.2a1 1 0 0 1 .8-.4h3.6a1 1 0 0 1 .8.4l.9 1.2a1 1 0 0 0 .8.4h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></button>
@@ -381,6 +444,13 @@ function conversation(box, ctx, user, cid) {
         <input type="file" name="file" accept="image/*" hidden>
         <input type="file" name="shot" accept="image/*" capture="environment" hidden>
         <textarea name="text" rows="1" maxlength="1000" placeholder="Napiši poruku…" aria-label="Poruka"></textarea>
+        <button type="button" class="c-mic" data-act="rec" aria-label="Snimi glasovnu poruku">${micIcon}</button>
+        <div class="c-rec" hidden>
+          <button type="button" class="c-rec-x" data-act="rec-x" aria-label="Otkaži snimanje"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <span class="c-rec-dot" aria-hidden="true"></span><span class="c-rec-time" aria-live="off">0:00</span>
+          <span class="c-rec-bars" aria-hidden="true">${"<i></i>".repeat(18)}</span>
+          <button type="button" class="c-rec-stop" data-act="rec-stop" aria-label="Završi snimanje"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg></button>
+        </div>
         <button type="submit" class="btn btn-primary" aria-label="Pošalji"><span class="c-send-t">Pošalji</span>
           <svg class="c-send-i" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 20.5v-6.7l9-1.8-9-1.8V3.5L21.5 12z" fill="currentColor"/></svg></button>
       </form>
@@ -389,7 +459,9 @@ function conversation(box, ctx, user, cid) {
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); body.querySelector("form").requestSubmit(); }
     });
-    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; ta.style.overflowY = ta.scrollHeight > 120 ? "auto" : "hidden"; });
+    ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; ta.style.overflowY = ta.scrollHeight > 120 ? "auto" : "hidden"; syncSend(); });
+    if (!window.MediaRecorder || !navigator.mediaDevices) body.querySelector(".c-mic").hidden = true;
+    syncSend();
     if (!matchMedia("(pointer: coarse)").matches) ta.focus(); // na telefonu tastatura ne iskače sama
   }
 
@@ -427,15 +499,19 @@ function conversation(box, ctx, user, cid) {
     if (f.dataset.cform === "send") {
       const text = f.text.value;
       const img = pendingImg;
-      if (!text.trim() && !img) return;
+      const voice = pendingVoice;
+      if (!text.trim() && !img && !voice) return;
       f.text.value = "";
       f.text.style.height = "auto";
       pendingImg = "";
+      pendingVoice = null;
+      player.stop();
       renderImgBar();
+      renderVoiceBar();
       run(async () => {
         const r = replyTo && { name: replyTo.name, text: replyTo.text };
         setReply(null);
-        try { await ctx.backend.sendMessage(cid, text, r, img); } catch (err) { f.text.value = text; pendingImg = img; renderImgBar(); if (r) setReply({ ...r, id: "" }); throw err; }
+        try { await ctx.backend.sendMessage(cid, text, r, img, voice); } catch (err) { f.text.value = text; pendingImg = img; pendingVoice = voice; renderImgBar(); renderVoiceBar(); if (r) setReply({ ...r, id: "" }); throw err; }
       });
     } else if (f.dataset.cform === "add") {
       run(async () => {
@@ -485,6 +561,16 @@ function conversation(box, ctx, user, cid) {
     }
     else if (act === "pick-img") { const i = body.querySelector("input[type=file]"); if (i) i.click(); }
     else if (act === "img-x") { pendingImg = ""; renderImgBar(); }
+    else if (act === "rec") startRec();
+    else if (act === "rec-x") { if (rec) rec.cancel(); }
+    else if (act === "rec-stop") { if (rec) rec.stop(); }
+    else if (act === "voice-x") { player.stop(); pendingVoice = null; renderVoiceBar(); }
+    else if (act === "v-play") { const v = t.closest(".c-voice"); if (v) player.toggle(v.dataset.vid); }
+    else if (act === "v-seek") {
+      const v = t.closest(".c-voice");
+      const r = t.getBoundingClientRect();
+      if (v && r.width) player.seek(v.dataset.vid, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)));
+    }
     else if (act === "img-open") {
       const o = document.createElement("div");
       o.className = "c-lightbox";
@@ -526,7 +612,7 @@ function conversation(box, ctx, user, cid) {
       run(async () => {
         await ctx.backend.report({
           targetType: "message", targetId: m.id, postId: cid, reason: "Neprimerena poruka u četu",
-          snippet: `${m.authorName}: ${m.text || "📷 Slika"}`.slice(0, 200),
+          snippet: `${m.authorName}: ${m.text || (m.voice ? "Glasovna poruka" : "📷 Slika")}`.slice(0, 200),
         });
         ctx.toast("Prijavljeno. Moderator će pregledati.");
       });

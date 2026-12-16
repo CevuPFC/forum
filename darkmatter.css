@@ -997,3 +997,57 @@ html.is-native *::-webkit-scrollbar, .c-conv *::-webkit-scrollbar, .c-msgs::-web
 /* polje za poruku: dok je kratko ne sme da se "skroluje" iznutra, a uputstvo u polju ne sme da se lomi u dva reda */
 .c-send textarea { overflow-y: hidden; }
 .c-send textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Glasovne poruke u četu ---------- */
+/* dugme za snimanje: dok nema šta da se pošalje, ono zamenjuje „Pošalji“ */
+.c-mic {
+  flex: none; position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: #fff;
+  display: grid; place-items: center; background: linear-gradient(135deg, rgb(var(--dm-accent)), rgb(var(--dm-accent-alt)));
+  box-shadow: 0 0 0 0 rgb(var(--dm-accent) / 0.5); animation: c-mic-ring 3.2s ease-out infinite;
+}
+.c-mic[hidden] { display: none; }
+.c-micsvg .w1, .c-micsvg .w2 { opacity: 0.35; animation: c-mic-wave 1.6s ease-in-out infinite; }
+.c-micsvg .w2 { animation-delay: 0.8s; }
+@keyframes c-mic-wave { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes c-mic-ring { 0% { box-shadow: 0 0 0 0 rgb(var(--dm-accent) / 0.45); } 70%, 100% { box-shadow: 0 0 0 12px rgb(var(--dm-accent) / 0); } }
+.c-send:not(.has-content) button[type="submit"] { display: none; }
+.c-send.has-content .c-mic { display: none; }
+
+/* snimanje: traka sa tajmerom i živim talasom preko celog reda */
+.c-send.recording > :not(.c-rec) { display: none !important; }
+.c-rec { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.c-rec[hidden] { display: none; }
+.c-rec button { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.c-rec-x { background: rgb(255 255 255 / 0.08); color: var(--ink); }
+.c-rec-stop { background: linear-gradient(135deg, rgb(var(--dm-accent)), rgb(var(--dm-accent-alt))); color: #fff; }
+.c-rec-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #ff3b4e; animation: c-rec-blink 1s ease-in-out infinite; }
+@keyframes c-rec-blink { 50% { opacity: 0.25; } }
+.c-rec-time { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; min-width: 2.6em; }
+.c-rec-bars { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
+.c-rec-bars i { flex: 1; max-width: 5px; height: 10%; min-height: 3px; border-radius: 3px; background: linear-gradient(180deg, rgb(var(--dm-accent)), rgb(var(--dm-accent-alt))); transition: height 0.07s linear; }
+
+/* snimak koji čeka slanje */
+.c-voicebar { display: flex; align-items: center; gap: 10px; padding: 8px 10px 0; }
+.c-voicebar[hidden] { display: none; }
+.c-voicebar .c-voice { flex: 1; }
+.c-voicebar > button { border: 0; background: var(--surface-2, rgb(255 255 255 / 0.08)); color: var(--ink); width: 28px; height: 28px; border-radius: 50%; cursor: pointer; flex: none; }
+
+/* plejer u poruci */
+.c-voice {
+  display: flex; align-items: center; gap: 10px; width: min(260px, 74vw); padding: 8px 12px 8px 8px; border-radius: 22px;
+  background: rgb(255 255 255 / 0.07); color: var(--ink);
+}
+[data-theme="light"] .c-voice { background: rgb(15 23 34 / 0.06); }
+.c-msg.mine .c-voice { background: linear-gradient(135deg, rgb(var(--dm-accent)), rgb(var(--dm-accent-alt))); color: #fff; border-bottom-right-radius: 6px; }
+.c-msg.theirs .c-voice { border-bottom-left-radius: 6px; }
+.c-vplay { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; padding: 0; color: #fff; background: rgb(var(--dm-accent)); }
+.c-msg.mine .c-vplay { background: #fff; color: rgb(var(--dm-accent)); }
+.c-voice .ia { display: none; }
+.c-voice.playing .ip { display: none; }
+.c-voice.playing .ia { display: inline; }
+.c-vwave { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 2px; border: 0; background: none; padding: 0; cursor: pointer; color: inherit; }
+.c-vwave i { flex: 1; min-width: 2px; border-radius: 2px; background: currentColor; opacity: 0.32; transition: opacity 0.12s; }
+.c-vwave i.on { opacity: 1; }
+.c-msg.theirs .c-vwave i.on { background: rgb(var(--dm-accent)); }
+.c-vtime { flex: none; font-size: 0.78rem; font-variant-numeric: tabular-nums; opacity: 0.85; min-width: 2.4em; text-align: right; }
+@media (prefers-reduced-motion: reduce) { .c-mic, .c-micsvg .w1, .c-micsvg .w2, .c-rec-dot { animation: none; } }
