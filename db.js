@@ -264,7 +264,7 @@ function checkChatText(text) {
 // glasovna poruka: { data: "data:audio/mp4|webm|ogg;base64,...", dur: sekunde }, isto ograničenje kao u firestore.rules
 function checkChatVoice(v) {
   if (!v) return null;
-  if (typeof v.data !== "string" || v.data.length > 200000 || !/^data:audio\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$/.test(v.data) || !Number.isInteger(v.dur) || v.dur < 1 || v.dur > 60)
+  if (typeof v.data !== "string" || v.data.length > 700000 || !/^data:audio\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$/.test(v.data) || !Number.isInteger(v.dur) || v.dur < 1 || v.dur > 60)
     throw fail("Glasovna poruka nije ispravna ili je predugačka.");
   return v;
 }

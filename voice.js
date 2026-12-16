@@ -1,9 +1,9 @@
 // Glasovne poruke u četu: snimanje (MediaRecorder), mali plejer sa talasom i prilagođena ikonica.
 // Zvuk se čuva u samoj poruci kao tekst "data:audio/...;base64,..." (kao slika), pa se briše zajedno sa porukom posle 7 dana.
 
-export const VOICE_MAX_CHARS = 200000; // isto ograničenje kao u firestore.rules
+export const VOICE_MAX_CHARS = 700000; // isto ograničenje kao u firestore.rules (dokument u bazi sme do ~1 MB)
 const MAX_SEC = 60;
-const MAX_BYTES = 140000; // ~187000 znakova u base64, ispod granice
+const MAX_BYTES = 480000; // ~640000 znakova u base64; poslednji deo snimka je još do ~30 KB, pa ostaje ispod granice
 // prvo mp4 (AAC): radi i na iPhone-u i na Androidu; webm/ogg su rezerva
 const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
 
@@ -80,8 +80,9 @@ export function voicePlayer(box, getSrc) {
   };
 }
 
-// Snimanje. Vraća { stop(), cancel(), done } — done se ispuni sa { data, dur } (ili null ako je otkazano/prekratko).
-// onLevel(0..1) se zove tokom snimanja (za animaciju). Snimanje se samo zaustavlja posle 60 s ili kad stigne do granice veličine.
+// Snimanje. Vraća { stop(), cancel(), done } — done se ispuni sa { data, dur, auto } (auto = stalo je samo od granice; ili null ako je otkazano/prekratko).
+// onLevel(0..1) se zove tokom snimanja (za animaciju). Snimanje se samo zaustavlja posle 60 s ili kad stigne do granice veličine
+// (iPhone ne poštuje traženu jačinu kompresije, pa snimak tamo bude veći i kraći).
 export async function startRecording(onLevel) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined")
     throw new Error("Ovaj pregledač ne može da snima glas.");
@@ -96,6 +97,7 @@ export async function startRecording(onLevel) {
   const chunks = [];
   let bytes = 0;
   let cancelled = false;
+  let auto = false;
   const t0 = Date.now();
   let ac = null, raf = 0;
   try { // živa jačina glasa za animaciju (nije obavezno)
@@ -116,7 +118,7 @@ export async function startRecording(onLevel) {
 
   const stop = () => { if (mr.state !== "inactive") mr.stop(); };
   const done = new Promise((resolve) => {
-    mr.ondataavailable = (e) => { if (e.data && e.data.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > MAX_BYTES) stop(); } };
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > MAX_BYTES) { auto = true; stop(); } } };
     mr.onstop = () => {
       cancelAnimationFrame(raf);
       if (ac) ac.close().catch(() => {});
@@ -127,13 +129,13 @@ export async function startRecording(onLevel) {
       const r = new FileReader();
       r.onload = () => {
         const data = String(r.result).replace(/^data:([^;,]+)[^,]*;base64,/, "data:$1;base64,");
-        resolve({ data, dur: Math.min(dur, MAX_SEC) });
+        resolve({ data, dur: Math.min(dur, MAX_SEC), auto });
       };
       r.onerror = () => resolve(null);
       r.readAsDataURL(new Blob(chunks, { type: mr.mimeType || type || "audio/webm" }));
     };
   });
-  const limit = setTimeout(stop, MAX_SEC * 1000);
+  const limit = setTimeout(() => { auto = true; stop(); }, MAX_SEC * 1000);
   mr.start(1000);
   return { stop, cancel() { cancelled = true; stop(); }, done };
 }

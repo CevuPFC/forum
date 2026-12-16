@@ -390,7 +390,7 @@ function conversation(box, ctx, user, cid) {
         rec = null;
         setRecUi(false);
         if (res && res.data.length > VOICE_MAX_CHARS) ctx.toast("Snimak je predugačak.");
-        else if (res) { pendingVoice = res; renderVoiceBar(); }
+        else if (res) { pendingVoice = res; renderVoiceBar(); if (res.auto) ctx.toast("Snimak je stigao do najduže dozvoljene dužine."); }
         else if (!userCancel) ctx.toast("Snimak je prekratak.");
       });
     } catch (e) { ctx.toast(e.message || "Snimanje nije uspelo."); }

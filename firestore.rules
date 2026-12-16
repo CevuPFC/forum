@@ -600,7 +600,7 @@ service cloud.firestore {
             && request.resource.data.img.matches('^data:image/(webp|jpeg);base64,[A-Za-z0-9+/=]+$')))
         // glasovna poruka: kratak snimak (do 60 s) sačuvan kao tekst, briše se zajedno sa porukom
         && (!('voice' in request.resource.data) || (request.resource.data.voice is string
-            && request.resource.data.voice.size() <= 200000
+            && request.resource.data.voice.size() <= 700000
             && request.resource.data.voice.matches('^data:audio/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$')
             && request.resource.data.vdur is int && request.resource.data.vdur >= 1 && request.resource.data.vdur <= 60))
         && request.resource.data.createdAt == request.time
