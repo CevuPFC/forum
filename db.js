@@ -348,7 +348,7 @@ async function createFirebaseBackend(config, pushCfg) {
   const db = fs.getFirestore(app);
   const {
     doc, collection, getDoc, getDocs, addDoc, setDoc, deleteDoc, updateDoc, query, orderBy, limit, where,
-    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField, getCountFromServer,
+    onSnapshot, writeBatch, runTransaction, serverTimestamp, increment, Timestamp, documentId, deleteField, getCountFromServer, arrayUnion, arrayRemove,
   } = fs;
 
   async function reactTo(ref, emoji) {
@@ -1277,6 +1277,89 @@ async function createFirebaseBackend(config, pushCfg) {
         if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
         throw friendlyError(e);
       }
+    },
+
+    // Pozivi (glas i video). Podaci o pozivu su u "calls", a WebRTC signali u "calls/{id}/signals" (vidi call.js).
+    subscribeCalls(uid, cb) {
+      const q = query(collection(db, "calls"), where("members", "array-contains", uid));
+      return watch(q, (s) => s.docs.map((d) => { const c = mapDoc(d); c.createdAt = toMs(c.createdAt); c.beat = toMs(c.beat); return c; }), cb, () => {});
+    },
+
+    async startCall({ chatId, kind, title, members }) {
+      const me = needVerified();
+      const ref = doc(collection(db, "calls"));
+      try {
+        await setDoc(ref, {
+          chatId, kind, hostId: me.uid, hostName: me.username, title: String(title || "").slice(0, 60),
+          members, joined: [me.uid], createdAt: serverTimestamp(), beat: serverTimestamp(),
+        });
+      } catch (e) {
+        if (e && e.code === "permission-denied") throw fail(BLOCKED_MSG);
+        throw friendlyError(e);
+      }
+      pushNotify({ kind: "call", callId: ref.id });
+      return ref.id;
+    },
+
+    subscribeCall(id, cb) {
+      return onSnapshot(doc(db, "calls", id), (s) => {
+        if (!s.exists()) return cb(null);
+        const c = mapDoc(s); c.createdAt = toMs(c.createdAt); c.beat = toMs(c.beat); cb(c);
+      }, () => cb(null));
+    },
+
+    async joinCall(id) {
+      const me = needVerified();
+      try {
+        await updateDoc(doc(db, "calls", id), { joined: arrayUnion(me.uid), beat: serverTimestamp() });
+      } catch (e) {
+        throw friendlyError(e);
+      }
+    },
+
+    // Poslednji koji izađe briše poziv.
+    async leaveCall(id, last) {
+      const me = need();
+      try {
+        if (last) await deleteDoc(doc(db, "calls", id));
+        else await updateDoc(doc(db, "calls", id), { joined: arrayRemove(me.uid) });
+      } catch (_) { /* poziv je već završen */ }
+    },
+
+    beatCall(id) { return updateDoc(doc(db, "calls", id), { beat: serverTimestamp() }).catch(() => {}); },
+    removeCall(id) { return deleteDoc(doc(db, "calls", id)).catch(() => {}); },
+
+    async sendSignal(id, to, type, data) {
+      const me = need();
+      await addDoc(collection(db, "calls", id, "signals"), { from: me.uid, to, type, data, createdAt: serverTimestamp() });
+    },
+
+    subscribeSignals(id, uid, cb) {
+      const q = query(collection(db, "calls", id, "signals"), where("to", "==", uid));
+      return onSnapshot(q, (s) => s.docChanges().forEach((ch) => { if (ch.type === "added") cb({ id: ch.doc.id, ...ch.doc.data() }); }), () => {});
+    },
+
+    dropSignal(id, sid) { return deleteDoc(doc(db, "calls", id, "signals", sid)).catch(() => {}); },
+
+    async clearSignals(id, uid) {
+      try {
+        const s = await getDocs(query(collection(db, "calls", id, "signals"), where("to", "==", uid)));
+        await Promise.all(s.docs.map((d) => deleteDoc(d.ref)));
+      } catch (_) { /* nema starih signala */ }
+    },
+
+    // TURN server (ako je podešen na push serveru) pomaže kad je veza iza strogog rutera ili mobilnog interneta.
+    async iceServers() {
+      if (!pushServer || !auth.currentUser) return [];
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const r = await fetch(pushServer + "/api/notify", {
+          method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: "ice" }),
+        });
+        const j = await r.json();
+        return Array.isArray(j.iceServers) ? j.iceServers : [];
+      } catch (_) { return []; }
     },
 
     async deleteMessage(cid, mid) {

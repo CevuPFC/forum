@@ -617,6 +617,47 @@ service cloud.firestore {
       allow delete: if chatMember(cid) && (resource.data.authorId == request.auth.uid || resource.data.expiresAt <= request.time);
     }
 
+    // Pozivi (glas i video): calls/{id} drži ko je pozvan i ko je trenutno u pozivu (najviše 4, jer je veza svako sa svakim).
+    // Signali (WebRTC ponuda, odgovor i ICE) idu preko calls/{id}/signals; čita i briše ih samo onaj kome su namenjeni.
+    // shortcut: član poziva može da izbaci drugog iz "joined"; u krugu prijatelja je to dovoljno, pooštriti ako zatreba.
+    function callMember(callId) {
+      return signedIn() && request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.members;
+    }
+
+    match /calls/{callId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if emailOk() && request.resource.data.keys().hasOnly(['chatId', 'kind', 'hostId', 'hostName', 'title', 'members', 'joined', 'createdAt', 'beat'])
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.kind in ['audio', 'video']
+        && request.resource.data.chatId is string && request.resource.data.chatId.size() <= 128
+        && request.resource.data.hostName is string && request.resource.data.hostName.size() <= 20
+        && request.resource.data.title is string && request.resource.data.title.size() <= 60
+        && request.resource.data.joined == [request.auth.uid]
+        && request.resource.data.members == get(/databases/$(database)/documents/chats/$(request.resource.data.chatId)).data.members
+        && request.auth.uid in request.resource.data.members
+        && !dmBlocked(request.resource.data.chatId);
+      allow update: if signedIn() && request.auth.uid in resource.data.members
+        && onlyChanges(['joined', 'beat'])
+        && request.resource.data.joined.size() <= 4
+        && request.resource.data.joined.hasOnly(resource.data.members)
+        && (request.resource.data.joined == resource.data.joined
+          || (request.auth.uid in request.resource.data.joined && request.resource.data.joined.hasAll(resource.data.joined))
+          || (!(request.auth.uid in request.resource.data.joined) && resource.data.joined.hasAll(request.resource.data.joined)));
+      allow delete: if signedIn() && request.auth.uid in resource.data.members;
+
+      match /signals/{sid} {
+        allow read: if signedIn() && resource.data.to == request.auth.uid;
+        allow create: if callMember(callId)
+          && request.resource.data.keys().hasOnly(['from', 'to', 'type', 'data', 'createdAt'])
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.to is string
+          && request.resource.data.to in get(/databases/$(database)/documents/calls/$(callId)).data.members
+          && request.resource.data.type in ['offer', 'answer', 'ice']
+          && request.resource.data.data is string && request.resource.data.data.size() <= 20000;
+        allow delete: if signedIn() && resource.data.to == request.auth.uid;
+      }
+    }
+
     // Tabela rezultata: scores/{igra}/players/{ime malim slovima}. Svako ima jedan unos po igri i rezultat samo raste.
     // Rezultat se računa u aplikaciji, pa ga ko hoće može lažirati; zato moderator može da ukloni unos.
     function validScore(game, name) {

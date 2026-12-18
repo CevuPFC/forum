@@ -4,6 +4,7 @@
 import { reactionsHtml } from "./reactions.js";
 import { shrinkImage } from "./img.js";
 import { pickSticker, stkHtml, stkLabel, STK_ONLY } from "./stickers.js";
+import { phoneIcon, camIcon } from "./call.js";
 import { micIcon, voiceHtml, voicePlayer, startRecording, fmtTime, VOICE_MAX_CHARS } from "./voice.js";
 const SEEN_KEY = "glas.chat.seen.v1";
 const HIDDEN_KEY = "glas.chat.hidden.v1";
@@ -262,6 +263,7 @@ function conversation(box, ctx, user, cid) {
   const head = box.querySelector(".c-head");
   const body = box.querySelector(".c-body");
 
+  if (ctx.calls) onCleanup(ctx.calls.on(() => { if (chat) renderHead(); }));
   const timer = setTimeout(() => { waited = true; sync(); }, 2500);
   onCleanup(() => { clearTimeout(timer); if (unsub) unsub(); });
 
@@ -277,6 +279,16 @@ function conversation(box, ctx, user, cid) {
 
   const muted = () => (ctx.muted ? ctx.muted() : []).includes(cid);
 
+  // dugmad za poziv; kad poziv u ovom četu već traje, umesto njih "Pridruži se"
+  function callBtns() {
+    const k = ctx.calls;
+    if (!k || !chat) return "";
+    const live = k.ongoing(cid);
+    if (live) return `<button type="button" class="c-join" data-act="call-join">${live.kind === "video" ? camIcon : phoneIcon}<span>Pridruži se</span></button>`;
+    if (k.active()) return "";
+    return `<button type="button" class="c-call" data-act="call-a" aria-label="Pozovi glasom">${phoneIcon}</button><button type="button" class="c-call" data-act="call-v" aria-label="Video poziv">${camIcon}</button>`;
+  }
+
   function renderHead() {
     if (!chat) { head.innerHTML = ""; return; }
     const title = chatTitle(chat, user.uid);
@@ -287,6 +299,7 @@ function conversation(box, ctx, user, cid) {
         <h1 class="g-title">${isGroup ? "👥 " : ""}${esc(title)}</h1>
         ${isGroup ? `<p class="g-note">${chat.memberNames.map(esc).join(", ")}</p>` : ""}
       </div>
+      ${callBtns()}
       <button type="button" class="c-more" data-act="menu" aria-label="Opcije" aria-expanded="${menuOpen || confirmLeave || confirmBlock || addOpen}">⋯</button>
       <div class="c-actions${menuOpen || confirmLeave || confirmBlock || addOpen ? " open" : ""}">
         <button type="button" class="btn btn-small ghost" data-act="mute" aria-pressed="${muted()}">${muted() ? "🔔 Uključi obaveštenja" : "🔕 Utišaj"}</button>
@@ -547,6 +560,8 @@ function conversation(box, ctx, user, cid) {
     }
     const act = t.dataset.act;
     if (act === "menu") { menuOpen = !menuOpen; renderHead(); }
+    else if (act === "call-a" || act === "call-v") run(() => ctx.calls.start(chat, act === "call-v" ? "video" : "audio"));
+    else if (act === "call-join") run(() => ctx.calls.join(ctx.calls.ongoing(cid)));
     else if (act === "mute") run(() => ctx.setMuted(cid, !muted()));
     else if (act === "pick-cam") { const i = body.querySelector("input[name=shot]"); if (i) i.click(); }
     else if (act === "pick-stk") {

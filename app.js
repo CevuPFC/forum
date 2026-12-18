@@ -10,6 +10,7 @@ import { reactionsHtml } from "./reactions.js";
 import { achievementList, currentStreak, STREAK_BADGES } from "./achievements.js";
 import { qrSvg } from "./qr.js";
 import { mountGames, unmountGames, gameName, loadWinners } from "./games.js";
+import { initCalls } from "./call.js";
 import { mountChat, unmountChat, chatUnread, visibleChats, chatTitle } from "./chat.js";
 
 /* ------------------------------------------------------------------ */
@@ -61,6 +62,8 @@ let unsubMatches = null;
 let matchSeen = null; // ID-evi partija koje su već stigle (da se za nove pozive pokaže poruka)
 const matchListeners = new Set();
 let unsubChats = null;
+let unsubCalls = null;
+let calls = null; // pozivi (glas i video), samo uz pravu bazu
 let chatSeen = null; // zadnje poznato vreme poslednje poruke po četu (za obaveštenje o novoj poruci)
 const chatListeners = new Set();
 let unsubFriends = null;
@@ -523,6 +526,8 @@ function syncUserSubs() {
   state.matches = [];
   matchSeen = null;
   if (unsubChats) { unsubChats(); unsubChats = null; }
+  if (unsubCalls) { unsubCalls(); unsubCalls = null; }
+  if (calls) { calls.stop(); calls = null; }
   state.chats = [];
   chatSeen = null;
   if (unsubFriends) { unsubFriends(); unsubFriends = null; }
@@ -565,6 +570,10 @@ function syncUserSubs() {
       chatListeners.forEach((fn) => fn());
       renderData();
     });
+    if (backend.startCall && !calls) {
+      calls = initCalls({ backend, user: () => state.user, chats: () => state.chats, toast });
+      unsubCalls = backend.subscribeCalls(state.user.uid, (list) => calls && calls.onCalls(list));
+    }
     unsubChats = backend.subscribeChats(state.user.uid, (list) => {
       const me = state.user && state.user.username;
       if (chatSeen) {
@@ -1082,6 +1091,7 @@ function chatView() {
       backend.loadLevels(todo).then((map) => { todo.forEach((n) => { lvls[n] = map[n]; lvlPending.delete(n); }); done(); }, () => todo.forEach((n) => lvlPending.delete(n)));
     },
     login: () => authDialog("login", "Prijavi se da šalješ poruke."),
+    calls,
   }, id);
   el.dataset.mounted = "1";
   return null;
