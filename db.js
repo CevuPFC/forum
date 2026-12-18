@@ -1362,6 +1362,58 @@ async function createFirebaseBackend(config, pushCfg) {
       } catch (_) { return []; }
     },
 
+    // Ne ljuti se čoveče online: kolekcija "ludo". moves je lista poteza (vidi ludo-engine.js), stanje se računa iz nje.
+    subscribeMyLudo(uid, cb) {
+      const q = query(collection(db, "ludo"), where("players", "array-contains", uid));
+      return watch(q, (s) => s.docs.map((d) => { const r = mapDoc(d); r.updatedAt = toMs(r.updatedAt); return r; }), cb, () => {});
+    },
+
+    subscribeLudo(id, cb) {
+      return onSnapshot(doc(db, "ludo", id), (s) => {
+        if (!s.exists()) return cb(null);
+        const r = mapDoc(s); r.updatedAt = toMs(r.updatedAt) || Date.now(); cb(r);
+      }, () => cb(null));
+    },
+
+    async createLudo() {
+      const me = needVerified();
+      const ref = doc(collection(db, "ludo"));
+      try {
+        await setDoc(ref, {
+          host: me.uid, hostName: me.username, players: [me.uid], names: [me.username], status: "lobby",
+          moves: [], turn: 0, winner: -1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+      } catch (e) { throw friendlyError(e); }
+      return ref.id;
+    },
+
+    async joinLudo(id) {
+      const me = needVerified();
+      try {
+        await updateDoc(doc(db, "ludo", id), { players: arrayUnion(me.uid), names: arrayUnion(me.username), updatedAt: serverTimestamp() });
+      } catch (e) { throw e && e.code === "permission-denied" ? fail("Ne možeš da uđeš u sobu (puna je ili je igra već počela).") : friendlyError(e); }
+    },
+
+    async startLudo(id) {
+      need();
+      try { await updateDoc(doc(db, "ludo", id), { status: "active", updatedAt: serverTimestamp() }); } catch (e) { throw friendlyError(e); }
+    },
+
+    // moves: cela nova lista poteza; st: stanje posle poslednjeg poteza (ko je na redu i da li je neko pobedio)
+    async moveLudo(id, moves, st) {
+      need();
+      try {
+        await updateDoc(doc(db, "ludo", id), {
+          moves, turn: st.turn, status: st.winner >= 0 ? "done" : "active", winner: st.winner, updatedAt: serverTimestamp(),
+        });
+      } catch (e) { throw e && e.code === "permission-denied" ? fail("Potez nije prihvaćen. Verovatno nisi na redu.") : friendlyError(e); }
+    },
+
+    async deleteLudo(id) {
+      need();
+      try { await deleteDoc(doc(db, "ludo", id)); } catch (e) { throw friendlyError(e); }
+    },
+
     async deleteMessage(cid, mid) {
       need();
       try {

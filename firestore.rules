@@ -502,6 +502,65 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid in resource.data.players && resource.data.status != 'active';
     }
 
+    // Ne ljuti se čoveče online: ludo/{id}. Soba se otvara kroz link; players su sedišta po redu (najviše 4).
+    // moves je lista poteza, a da li je potez po pravilima igre proveravaju igrači u aplikaciji (kao kod šaha).
+    // Ko se ne javlja 90 sekundi, može da bude preskočen.
+    match /ludo/{lid} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.auth.uid in resource.data.players;
+
+      allow create: if signedIn() && emailOk()
+        && request.resource.data.keys().hasOnly(['host', 'hostName', 'players', 'names', 'status', 'moves', 'turn', 'winner', 'createdAt', 'updatedAt'])
+        && request.resource.data.host == request.auth.uid
+        && request.resource.data.hostName == myName()
+        && request.resource.data.players == [request.auth.uid]
+        && request.resource.data.names == [myName()]
+        && request.resource.data.status == 'lobby'
+        && request.resource.data.moves == []
+        && request.resource.data.turn == 0
+        && request.resource.data.winner == -1
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if signedIn() && request.resource.data.updatedAt == request.time
+        && (
+          // ulazak u sobu
+          (resource.data.status == 'lobby' && emailOk() && !(request.auth.uid in resource.data.players)
+            && onlyChanges(['players', 'names', 'updatedAt'])
+            && request.resource.data.players.size() <= 4
+            && request.resource.data.players == resource.data.players.concat([request.auth.uid])
+            && request.resource.data.names == resource.data.names.concat([myName()]))
+          // domaćin pokreće igru
+          || (resource.data.status == 'lobby' && request.auth.uid == resource.data.host
+            && onlyChanges(['status', 'updatedAt'])
+            && request.resource.data.status == 'active'
+            && resource.data.players.size() >= 2)
+          // potez: samo igrač čije je sedište na redu, tačno jedan potez više
+          || (resource.data.status == 'active' && resource.data.players[resource.data.turn] == request.auth.uid
+            && onlyChanges(['moves', 'turn', 'status', 'winner', 'updatedAt'])
+            && request.resource.data.moves is list
+            && request.resource.data.moves.size() == resource.data.moves.size() + 1
+            && request.resource.data.turn is int && request.resource.data.turn >= 0
+            && request.resource.data.turn < resource.data.players.size()
+            && ((request.resource.data.status == 'active' && request.resource.data.winner == -1)
+              || (request.resource.data.status == 'done' && request.resource.data.winner is int
+                && request.resource.data.winner >= 0 && request.resource.data.winner < resource.data.players.size())))
+          // preskakanje igrača koji se ne javlja
+          || (resource.data.status == 'active' && request.auth.uid in resource.data.players
+            && request.time > resource.data.updatedAt + duration.value(90, 's')
+            && onlyChanges(['moves', 'turn', 'status', 'winner', 'updatedAt'])
+            && request.resource.data.moves is list
+            && request.resource.data.moves.size() == resource.data.moves.size() + 1
+            && request.resource.data.status == 'active' && request.resource.data.winner == -1
+            && request.resource.data.turn is int && request.resource.data.turn >= 0
+            && request.resource.data.turn < resource.data.players.size()
+            && request.resource.data.turn != resource.data.turn)
+        );
+
+      allow delete: if signedIn() && request.auth.uid in resource.data.players
+        && (request.auth.uid == resource.data.host || resource.data.status != 'active');
+    }
+
     // Četovi: chats/{cid} (privatne poruke "dm" i grupe "group") i chats/{cid}/messages/{mid}.
     // Poruke imaju vreme isteka (7 dana). Istekle poruke briše aplikacija kad neko od članova otvori čet.
     function chatMember(cid) {

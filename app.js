@@ -894,6 +894,7 @@ function gamesView() {
     backend,
     user: () => state.user,
     matches: () => state.matches,
+    chats: () => state.chats,
     onMatches: (fn) => { matchListeners.add(fn); return () => matchListeners.delete(fn); },
     friends: () => state.friends,
     onFriends: (fn) => { friendListeners.add(fn); return () => friendListeners.delete(fn); },

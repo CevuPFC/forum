@@ -1,5 +1,6 @@
 // Mini igre za Glas: šah (protiv računara), zmijice, Block Blast, tetris i iks-oks.
 // Igre protiv računara rade u pregledaču. Rekordi se čuvaju na ovom uređaju (localStorage), a za zmijice, Block Blast i tetris najbolji rezultati idu i u zajedničku tabelu.
+import { mountLudo } from "./ludo.js";
 import { Position, toSan, chooseMove, gameStatus, colorOf, sqName } from "./chess-engine.js";
 
 export const GAME_LIST = [
@@ -9,6 +10,7 @@ export const GAME_LIST = [
   { id: "tetris", name: "Tetris", emoji: "🧩", desc: "Slaži padajuće figure i briši redove." },
   { id: "letac", name: "Letač", emoji: "🐦", desc: "Dodiruj da zamahneš i prođi kroz procepe." },
   { id: "iksoks", name: "Iks-oks", emoji: "⭕", desc: "Protiv računara ili udvoje." },
+  { id: "ludo", name: "Ne ljuti se čoveče", emoji: "🎲", desc: "Do četiri igrača, online ili protiv računara." },
 ];
 
 export const gameName = (id) => (id === "m" ? "Online partija" : (GAME_LIST.find((g) => g.id === id) || {}).name || "");
@@ -66,6 +68,7 @@ export function mountGames(root, game, ctx = {}) {
     document.documentElement.classList.add("in-game");
     onCleanup(() => document.documentElement.classList.remove("in-game"));
   }
+  if (game === "ludo") { mountLudo(box, ctx, ctx.matchId || "", { onCleanup, later }); return; }
   const board = BOARD_GAMES.includes(game) ? mountBoard(root.querySelector(".g-wrap"), ctx, game) : null;
   ({ sah: mountChess, zmijice: mountSnake, blast: mountBlast, tetris: mountTetris, letac: mountFlap, iksoks: mountTtt })[game](box, board);
 }
