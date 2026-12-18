@@ -264,7 +264,7 @@ export function initCalls({ backend, user, chats, toast }) {
     const hasVideo = peer.stream.getVideoTracks().some((x) => x.readyState === "live");
     t.classList.toggle("novid", !hasVideo);
     const s = peer.pc.connectionState;
-    t.querySelector(".call-st").textContent = s === "connected" ? "" : s === "failed" ? "Veza prekinuta" : "Povezujem…";
+    t.querySelector(".call-st").textContent = s === "connected" ? "" : s === "failed" ? "Veza prekinuta" + (cur.turn ? "" : " (nema TURN)") : "Povezujem…";
   }
 
   const layout = () => { if (cur) cur.ui.querySelector(".call-grid").dataset.n = String(cur.ui.querySelectorAll(".call-tile").length); };
@@ -287,8 +287,11 @@ export function initCalls({ backend, user, chats, toast }) {
   async function begin(call, local, host) {
     cur = { id: call.id, call, kind: call.kind, chatId: call.chatId, local, peers: new Map(), early: new Map(), ice: STUN, unsubs: [], t0: Date.now(), entered: host };
     const mine = cur;
-    cur.ice = [...STUN, ...(await backend.iceServers())];
+    const extra = await backend.iceServers();
+    cur.ice = [...STUN, ...extra];
     if (cur !== mine) return;
+    cur.turn = extra.some((x) => [].concat(x.urls).some((u) => /^turns?:/.test(u)));
+    if (!cur.turn) toast("TURN server nije stigao sa push servera: preko mobilnih podataka poziv verovatno neće uspeti.");
     buildUi();
     if (!host) await backend.clearSignals(call.id, me().uid); // stari signali iz prethodnog ulaska
     cur.unsubs.push(backend.subscribeSignals(call.id, me().uid, onSignal));
